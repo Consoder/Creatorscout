@@ -1,0 +1,4 @@
+name,country,languages,genres,website,email,works,description,source_url
+Sample Author One,France,French,Romance; Drama,,,Exemple de titre; Exemple de titre tome 2,Fictional row for testing the import,https://example.com/sample
+Sample Author Two,Germany,German,Thriller,,,Beispieltitel Band 1,Fictional row for testing the import,https://example.com/sample
+Sample Author Three,Mexico,Spanish,Fantasy,,,Título de ejemplo,Fictional row for testing the import,https://example.com/sample

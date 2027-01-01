@@ -1,0 +1,53 @@
+# Local infrastructure. `docker compose up -d db redis` is enough for development;
+# `docker compose --profile full up --build` runs the whole stack.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: creatorscout
+      POSTGRES_PASSWORD: creatorscout
+      POSTGRES_DB: creatorscout
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U creatorscout"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6380:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+  api:
+    profiles: [full]
+    build: ./backend
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 75 --proxy-headers --forwarded-allow-ips='*'"
+    env_file: [{path: backend/.env, required: false}]
+    environment: &env
+      DATABASE_URL: postgresql+psycopg://creatorscout:creatorscout@db:5432/creatorscout
+      REDIS_URL: redis://redis:6379/0
+      TASK_MODE: celery
+      SECRET_KEY: ${SECRET_KEY:-dev-only-secret-change-me-before-deploying}
+    depends_on: {db: {condition: service_healthy}, redis: {condition: service_healthy}}
+  worker:
+    profiles: [full]
+    build: ./backend
+    command: celery -A app.worker.celery_app worker --beat --loglevel=info --concurrency=2
+    env_file: [{path: backend/.env, required: false}]
+    environment: *env
+    depends_on: {api: {condition: service_started}}
+  web:
+    profiles: [full]
+    build: {context: ./frontend, args: {API_URL: "http://api:8000"}}
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: {api: {condition: service_started}}
+  discord:
+    profiles: [discord]
+    build: ./backend
+    command: python -m app.discord_bot
+    env_file: [{path: backend/.env, required: false}]
+    environment: {<<: *env, API_URL: "http://api:8000"}
+volumes:
+  pgdata:
