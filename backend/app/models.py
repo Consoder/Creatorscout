@@ -1,0 +1,350 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import DDL, JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+
+from . import similar
+from .db import Base
+from .normalise import website_key
+
+# Lets PostgreSQL search inside names and titles with an index.
+event.listen(Base.metadata, "before_create", DDL("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def fk(target: str, **kw):
+    return mapped_column(ForeignKey(target, ondelete=kw.pop("ondelete", "CASCADE")), index=True, **kw)
+
+
+class TS:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class User(TS, Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(20), default="member")  # admin | manager | member | viewer
+    password_hash: Mapped[str] = mapped_column(String(255))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Campaign(TS, Base):
+    __tablename__ = "campaigns"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    countries: Mapped[list] = mapped_column(JSON, default=list)
+    languages: Mapped[list] = mapped_column(JSON, default=list)
+    genres: Mapped[list] = mapped_column(JSON, default=list)
+    creator_type: Mapped[str] = mapped_column(String(60), default="any")
+    sources: Mapped[list] = mapped_column(JSON, default=list)
+    discovery_limit: Mapped[int] = mapped_column(Integer, default=100)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | active | archived
+    created_by: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+
+
+class CampaignCreator(TS, Base):
+    __tablename__ = "campaign_creators"
+    __table_args__ = (UniqueConstraint("campaign_id", "creator_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = fk("campaigns.id")
+    creator_id: Mapped[int] = fk("creators.id")
+    source: Mapped[str] = mapped_column(String(30))
+
+
+class Creator(TS, Base):
+    __tablename__ = "creators"
+    __table_args__ = (Index("ix_creators_name_parts", "name_parts", postgresql_using="gin"),
+                      Index("ix_creators_board", "stage", text("fit_score DESC NULLS LAST"), "id", postgresql_where=text("merged_into_id IS NULL")),
+                      Index("ix_creators_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
+                      Index("ix_creators_name_key_trgm", "name_key", postgresql_using="gin", postgresql_ops={"name_key": "gin_trgm_ops"}))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    name_key: Mapped[str] = mapped_column(String(255), index=True)
+    name_parts: Mapped[list | None] = mapped_column(ARRAY(Text))  # pieces of name_key, see similar.py
+    site_key: Mapped[str | None] = mapped_column(String(300), index=True)  # the website without https, www and so on
+    country: Mapped[str | None] = mapped_column(String(2), index=True)
+    languages: Mapped[list] = mapped_column(JSON, default=list)
+    genres: Mapped[list] = mapped_column(JSON, default=list)  # ordered, first is primary
+    occupations: Mapped[list] = mapped_column(JSON, default=list)
+    birth_year: Mapped[int | None] = mapped_column(Integer)
+    description: Mapped[str | None] = mapped_column(Text)
+    cover: Mapped[dict | None] = mapped_column(JSON)
+    website: Mapped[str | None] = mapped_column(String(500))
+    wikipedia_url: Mapped[str | None] = mapped_column(String(500))
+    contact_email: Mapped[str | None] = mapped_column(String(255))
+    socials: Mapped[dict] = mapped_column(JSON, default=dict)
+    wikidata_id: Mapped[str | None] = mapped_column(String(30), unique=True)
+    openlibrary_id: Mapped[str | None] = mapped_column(String(30), unique=True)
+    import_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    first_source: Mapped[str] = mapped_column(String(30))
+    stage: Mapped[str] = mapped_column(String(30), default="discovered", index=True)
+    research_status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | enriched | failed
+    research_error: Mapped[str | None] = mapped_column(Text)
+    verification: Mapped[str] = mapped_column(String(20), default="pending")  # pending | verified
+    summary: Mapped[str | None] = mapped_column(Text)
+    research: Mapped[dict] = mapped_column(JSON, default=dict)
+    fit_score: Mapped[float | None] = mapped_column(Float, index=True)
+    priority: Mapped[str | None] = mapped_column(String(20), index=True)
+    suppressed: Mapped[bool] = mapped_column(Boolean, default=False)
+    merged_into_id: Mapped[int | None] = fk("creators.id", nullable=True, ondelete="SET NULL")
+    enriched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    works: Mapped[list["CreatorWork"]] = relationship(cascade="all, delete-orphan")
+    sources: Mapped[list["CreatorSource"]] = relationship(cascade="all, delete-orphan")
+
+    @validates("name_key", "website")
+    def _search_keys(self, field, value):
+        """The searchable forms always follow the fields they come from."""
+        if field == "name_key":
+            self.name_parts = similar.pieces(value)
+        else:
+            self.site_key = (website_key(value) or None) and website_key(value)[:300]
+        return value
+
+
+class CreatorSource(TS, Base):
+    """One piece of evidence: this field had this value at this URL."""
+    __tablename__ = "creator_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    source: Mapped[str] = mapped_column(String(30))
+    url: Mapped[str] = mapped_column(String(700))
+    field: Mapped[str] = mapped_column(String(40))
+    value: Mapped[str] = mapped_column(Text)
+
+
+class CreatorWork(TS, Base):
+    __tablename__ = "creator_works"
+    __table_args__ = (UniqueConstraint("creator_id", "title_key"), Index("ix_creator_works_title_trgm", "title", postgresql_using="gin", postgresql_ops={"title": "gin_trgm_ops"}))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    title: Mapped[str] = mapped_column(String(500))
+    title_key: Mapped[str] = mapped_column(String(300))
+    year: Mapped[int | None] = mapped_column(Integer)
+    languages: Mapped[list] = mapped_column(JSON, default=list)
+    genres: Mapped[list] = mapped_column(JSON, default=list)
+    series: Mapped[str | None] = mapped_column(String(300))
+    source: Mapped[str] = mapped_column(String(30))
+    url: Mapped[str] = mapped_column(String(700))
+
+
+class ScoringConfig(TS, Base):
+    __tablename__ = "scoring_configs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[str] = mapped_column(String(20), unique=True)
+    weights: Mapped[dict] = mapped_column(JSON)
+    thresholds: Mapped[dict] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+
+
+class CreatorScore(TS, Base):
+    __tablename__ = "creator_scores"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    campaign_id: Mapped[int | None] = fk("campaigns.id", nullable=True, ondelete="SET NULL")
+    model_version: Mapped[str] = mapped_column(String(20))
+    total: Mapped[float] = mapped_column(Float)
+    priority: Mapped[str] = mapped_column(String(20))
+    breakdown: Mapped[list] = mapped_column(JSON)
+
+
+class PipelineEvent(TS, Base):
+    """Append-only stage history. Every funnel number is computed from these rows."""
+    __tablename__ = "pipeline_stages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    from_stage: Mapped[str | None] = mapped_column(String(30))
+    to_stage: Mapped[str] = mapped_column(String(30), index=True)
+    reason: Mapped[str | None] = mapped_column(Text)
+    actor_id: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+    simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class OutreachDraft(TS, Base):
+    __tablename__ = "outreach_drafts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    campaign_id: Mapped[int | None] = fk("campaigns.id", nullable=True, ondelete="SET NULL")
+    kind: Mapped[str] = mapped_column(String(20), default="initial")  # initial | followup | reply
+    language: Mapped[str] = mapped_column(String(5))
+    variant: Mapped[str] = mapped_column(String(20), default="work_led")
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    english_subject: Mapped[str | None] = mapped_column(String(300))
+    english_body: Mapped[str | None] = mapped_column(Text)
+    translation_stale: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence: Mapped[list] = mapped_column(JSON, default=list)
+    generated_by: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending|approved|rejected|sending|sent|failed
+    review_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OutreachEvent(TS, Base):
+    __tablename__ = "outreach_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    draft_id: Mapped[int | None] = fk("outreach_drafts.id", nullable=True, ondelete="SET NULL")
+    event: Mapped[str] = mapped_column(String(20), index=True)  # sent | delivered | replied | failed
+    channel: Mapped[str] = mapped_column(String(20))
+    detail: Mapped[str | None] = mapped_column(Text)
+    simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Conversation(TS, Base):
+    """One message in the thread with a creator."""
+    __tablename__ = "conversations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    draft_id: Mapped[int | None] = fk("outreach_drafts.id", nullable=True, ondelete="SET NULL")
+    direction: Mapped[str] = mapped_column(String(10))  # out | in
+    channel: Mapped[str] = mapped_column(String(20), default="email")
+    subject: Mapped[str | None] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    english: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(30))
+    sentiment: Mapped[str | None] = mapped_column(String(20))
+    rationale: Mapped[str | None] = mapped_column(Text)
+    classified_by: Mapped[str | None] = mapped_column(String(80))
+    simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Suppression(TS, Base):
+    """Opt-outs outlive the creator record, so a re-import cannot re-contact someone."""
+    __tablename__ = "suppressions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(300), unique=True)
+    reason: Mapped[str] = mapped_column(String(200))
+
+
+class CommunityMembership(TS, Base):
+    __tablename__ = "community_memberships"
+    __table_args__ = (UniqueConstraint("platform", "handle"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    creator_id: Mapped[int] = fk("creators.id")
+    platform: Mapped[str] = mapped_column(String(20))
+    handle: Mapped[str] = mapped_column(String(120))
+    community: Mapped[str | None] = mapped_column(String(200))
+
+
+class CommunityMessage(TS, Base):
+    __tablename__ = "community_messages"
+    __table_args__ = (UniqueConstraint("platform", "external_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    platform: Mapped[str] = mapped_column(String(20))
+    external_id: Mapped[str] = mapped_column(String(120))
+    handle: Mapped[str] = mapped_column(String(120))
+    channel: Mapped[str | None] = mapped_column(String(200))
+    creator_id: Mapped[int | None] = fk("creators.id", nullable=True, ondelete="SET NULL")
+    body: Mapped[str] = mapped_column(Text)
+    posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    category: Mapped[str | None] = mapped_column(String(30))
+    needs_response: Mapped[bool] = mapped_column(Boolean, default=False)
+    suggestion: Mapped[str | None] = mapped_column(Text)
+    guidance: Mapped[list] = mapped_column(JSON, default=list)
+    classified_by: Mapped[str | None] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open | answered | resolved
+    response: Mapped[str | None] = mapped_column(Text)
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Task(TS, Base):
+    __tablename__ = "engagement_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30), index=True)  # research|verify|followup|meeting|reply|community|duplicate|general
+    title: Mapped[str] = mapped_column(String(300))
+    creator_id: Mapped[int | None] = fk("creators.id", nullable=True)
+    message_id: Mapped[int | None] = fk("community_messages.id", nullable=True)
+    assignee_id: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open | done | cancelled
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    auto: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class DuplicatePair(TS, Base):
+    __tablename__ = "duplicate_pairs"
+    __table_args__ = (UniqueConstraint("a_id", "b_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    a_id: Mapped[int] = fk("creators.id")
+    b_id: Mapped[int] = fk("creators.id")
+    similarity: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | merged | distinct
+
+
+class Job(TS, Base):
+    __tablename__ = "jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    campaign_id: Mapped[int | None] = fk("campaigns.id", nullable=True)
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | running | done | failed
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Notification(TS, Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    title: Mapped[str] = mapped_column(String(300))
+    link: Mapped[str | None] = mapped_column(String(300))
+    dedupe_key: Mapped[str | None] = mapped_column(String(120), unique=True)
+    read: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Report(TS, Base):
+    __tablename__ = "reports"
+    __table_args__ = (UniqueConstraint("period", "starts_on"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period: Mapped[str] = mapped_column(String(10))  # daily | weekly
+    starts_on: Mapped[str] = mapped_column(String(10))
+    data: Mapped[dict] = mapped_column(JSON)
+    narrative: Mapped[str] = mapped_column(Text)
+    generated_by: Mapped[str] = mapped_column(String(80))
+
+
+class LLMCall(TS, Base):
+    __tablename__ = "llm_calls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task: Mapped[str] = mapped_column(String(40))
+    prompt_version: Mapped[str] = mapped_column(String(20))
+    provider: Mapped[str] = mapped_column(String(30))
+    model: Mapped[str] = mapped_column(String(80))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class AuditLog(TS, Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+    action: Mapped[str] = mapped_column(String(60), index=True)
+    entity: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class RateHit(Base):
+    """How often one visitor did one thing in one time slot. The visitor is stored only as a keyed hash."""
+    __tablename__ = "rate_hits"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    slot: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    count: Mapped[int] = mapped_column(Integer)
