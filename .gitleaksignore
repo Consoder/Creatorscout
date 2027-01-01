@@ -1,0 +1,3 @@
+# The public SHA-256 of tokenizer.json, which is checked after the download. Not a secret.
+eaad0504691ae088788ee36e7c730e9bd9602cf0:backend/app/teach.py:generic-api-key:16
+76261df2c39117810a228ecd03b2153640325149:backend/app/teach.py:generic-api-key:16
