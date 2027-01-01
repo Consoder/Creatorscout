@@ -1,0 +1,106 @@
+# API
+
+Every address starts with `/api`. Made from the code by `python -m tests.routes`. Running locally, try them at http://localhost:8000/api/docs.
+
+*Role* is the lowest one allowed. Errors are `{"detail": "…"}` in plain words.
+
+## People and sign-in
+
+| | Address | Role | |
+|---|---|---|---|
+| GET | `/auth/demo` | anyone |  |
+| POST | `/auth/demo` | anyone |  |
+| POST | `/auth/login` | anyone |  |
+| POST | `/auth/logout` | anyone |  |
+| GET | `/auth/me` | viewer |  |
+| GET | `/users` | viewer |  |
+| POST | `/users` | admin |  |
+| PATCH | `/users/{uid}` | admin |  |
+
+## Writers
+
+| | Address | Role | |
+|---|---|---|---|
+| GET | `/creators` | viewer |  |
+| GET | `/creators/{cid}` | viewer |  |
+| PATCH | `/creators/{cid}` | member | Corrections by a person, always with the source they checked. |
+| POST | `/creators/{cid}/stage` | member |  |
+| POST | `/creators/{cid}/suppress` | member |  |
+| POST | `/creators/enrich` | member |  |
+| POST | `/creators/{cid}/translate` | viewer |  |
+| GET | `/pipeline` | viewer |  |
+| GET | `/duplicates` | viewer |  |
+| POST | `/duplicates/{pid}/merge` | manager |  |
+| POST | `/duplicates/{pid}/distinct` | member |  |
+
+## Campaigns and jobs
+
+| | Address | Role | |
+|---|---|---|---|
+| GET | `/campaigns` | viewer |  |
+| POST | `/campaigns` | member |  |
+| GET | `/campaigns/{cid}` | viewer |  |
+| PUT | `/campaigns/{cid}` | member |  |
+| POST | `/campaigns/{cid}/archive` | manager |  |
+| POST | `/campaigns/{cid}/discover` | member |  |
+| POST | `/campaigns/{cid}/enrich` | member |  |
+| POST | `/campaigns/{cid}/import` | member |  |
+| GET | `/jobs/{jid}` | viewer |  |
+| GET | `/sources` | viewer |  |
+
+## Letters and replies
+
+| | Address | Role | |
+|---|---|---|---|
+| GET | `/outreach/status` | viewer |  |
+| GET | `/drafts` | viewer |  |
+| POST | `/drafts` | member |  |
+| PUT | `/drafts/{did}` | member |  |
+| POST | `/drafts/{did}/approve` | manager |  |
+| POST | `/drafts/{did}/reject` | manager |  |
+| POST | `/drafts/{did}/send` | manager |  |
+| POST | `/conversations/messages/{mid}/translate` | member |  |
+| POST | `/drafts/{did}/translate` | member | English for a letter that has none, or whose English is from before the last edit. |
+| GET | `/conversations` | viewer | The newest message of each conversation, newest first. |
+| GET | `/conversations/{cid}` | viewer |  |
+| POST | `/conversations/reply` | member |  |
+| POST | `/conversations/messages/{mid}/category` | member |  |
+
+## Communities
+
+| | Address | Role | |
+|---|---|---|---|
+| GET | `/community/messages` | viewer |  |
+| POST | `/community/import` | member |  |
+| POST | `/community/ingest` | anyone | For the Discord bot. |
+| POST | `/community/messages/{mid}/respond` | member |  |
+| POST | `/community/messages/{mid}/resolve` | member |  |
+| POST | `/community/memberships` | member |  |
+| GET | `/community/engagement` | viewer |  |
+
+## Home, numbers and settings
+
+| | Address | Role | |
+|---|---|---|---|
+| GET | `/meta` | viewer |  |
+| GET | `/home` | viewer | The four numbers on Home, counted in the database instead of sending every letter to be counted in the browser. |
+| GET | `/analytics/overview` | viewer |  |
+| GET | `/analytics/details` | viewer |  |
+| GET | `/reports` | viewer |  |
+| POST | `/reports` | member |  |
+| POST | `/automation/run` | manager | Runs the daily automations now: follow-ups, unanswered alerts, retention and reports. |
+| GET | `/tasks` | viewer |  |
+| POST | `/tasks` | member |  |
+| PATCH | `/tasks/{tid}` | member |  |
+| GET | `/notifications` | viewer |  |
+| POST | `/notifications/read` | member |  |
+| GET | `/scoring` | viewer |  |
+| PUT | `/scoring` | admin | Saves a new version and rescores. Old scores keep the version they were made with. |
+| GET | `/integrations` | viewer |  |
+| GET | `/audit` | manager |  |
+
+## Helper
+
+| | Address | Role | |
+|---|---|---|---|
+| POST | `/ask` | anyone | Open to everyone. Nothing about the question is stored. |
