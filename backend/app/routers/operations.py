@@ -2,19 +2,21 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from .. import cache, watch
 from ..config import get_settings
 from ..db import get_db
 from ..llm import provider
-from ..models import AuditLog, Creator, Notification, PipelineEvent, Report, ScoringConfig, Task, User, now
+from ..models import AuditLog, Creator, Delivery, Job, Notification, PipelineEvent, Report, ScoringConfig, Task, User, now
 from ..normalise import COUNTRIES, GENRES, LANGUAGES
 from ..pipeline import STAGES
+from ..once import Once
 from ..schemas import ScoringIn, TaskIn, TaskPatch
 from ..security import Admin, Manager, Member, Viewer, audit, person_limit
 from ..services import analytics, creators as csvc, evaluation, jobs, post
 from ..services.notify import add_task
-from .common import get_or_404, row
+from .common import Page, get_or_404, row
 
-router = APIRouter(tags=["operations"])
+router = APIRouter(tags=["operations"], route_class=Once)
 
 
 @router.get("/meta")
@@ -30,6 +32,10 @@ def home(user: User = Viewer, db: Session = Depends(get_db)):
 
 @router.get("/analytics/overview")
 def overview(campaign: int | None = None, user: User = Viewer, db: Session = Depends(get_db)):
+    return cache.remember(db, "overview", lambda: _overview(db, campaign), campaign=campaign)
+
+
+def _overview(db: Session, campaign: int | None):
     data = analytics.overview(db, campaign)
     names = dict(db.execute(select(User.id, User.name)).all())
     data["activity"] = [{"at": e.created_at, "creator_id": c.id, "creator": c.name, "from": e.from_stage, "to": e.to_stage, "actor": names.get(e.actor_id), "simulated": e.simulated}
@@ -41,21 +47,23 @@ def overview(campaign: int | None = None, user: User = Viewer, db: Session = Dep
 @router.get("/analytics/evaluation")
 def evaluate(user: User = Viewer, db: Session = Depends(get_db)):
     """Did writers with a higher score really do better? Counted from real decisions and letters only."""
-    out = evaluation.evaluate(db)
-    db.commit()
-    return out
+    return cache.remember(db, "evaluation", lambda: evaluation.evaluate(db))
 
 
 @router.get("/analytics/details")
 def details(campaign: int | None = None, user: User = Viewer, db: Session = Depends(get_db)):
+    return cache.remember(db, "details", lambda: _details(db, campaign), campaign=campaign)
+
+
+def _details(db: Session, campaign: int | None):
     f = analytics.funnel(db, campaign)
     return {"funnel": f, "bottleneck": analytics.bottleneck(f), **analytics.breakdown(db, campaign), "experiments": analytics.experiments(db), "durations": analytics.durations(db, campaign),
             "workload": analytics.workload(db), "ai_usage": analytics.ai_usage(db), "quality": analytics.data_quality(db)}
 
 
 @router.get("/reports")
-def reports(user: User = Viewer, db: Session = Depends(get_db)):
-    return [row(r) for r in db.scalars(select(Report).order_by(Report.starts_on.desc(), Report.id.desc()).limit(60))]
+def reports(cut=Depends(Page(60, 200)), user: User = Viewer, db: Session = Depends(get_db)):
+    return [row(r) for r in db.scalars(cut(db, select(Report).order_by(Report.starts_on.desc(), Report.id.desc())))]
 
 
 @router.post("/reports", dependencies=[person_limit("report", 10, 60)])
@@ -72,7 +80,7 @@ def automation(user: User = Manager, db: Session = Depends(get_db)):
 
 
 @router.get("/tasks")
-def tasks(status: str = "open", mine: bool = False, kind: str | None = None, user: User = Viewer, db: Session = Depends(get_db)):
+def tasks(status: str = "open", mine: bool = False, kind: str | None = None, cut=Depends(Page(300, 500)), user: User = Viewer, db: Session = Depends(get_db)):
     q = select(Task, Creator.name, User.name).outerjoin(Creator, Creator.id == Task.creator_id).outerjoin(User, User.id == Task.assignee_id).where(Task.status == status)
     if mine:
         q = q.where(Task.assignee_id == user.id)
@@ -80,7 +88,7 @@ def tasks(status: str = "open", mine: bool = False, kind: str | None = None, use
         q = q.where(Task.kind == kind)
     counts = dict(db.execute(select(Task.kind, func.count()).where(Task.status == status).group_by(Task.kind)).all())
     return {"counts": counts, "items": [{**row(t), "creator": c, "assignee": u, "overdue": t.status == "open" and bool(t.due_at) and t.due_at.replace(tzinfo=now().tzinfo) < now()}
-                                        for t, c, u in db.execute(q.order_by(Task.due_at.asc().nulls_last(), Task.id).limit(300))]}
+                                        for t, c, u in db.execute(cut(db, q.order_by(Task.due_at.asc().nulls_last(), Task.id)))]}
 
 
 @router.post("/tasks", status_code=201)
@@ -110,9 +118,9 @@ def update_task(tid: int, body: TaskPatch, user: User = Member, db: Session = De
 
 
 @router.get("/notifications")
-def notifications(user: User = Viewer, db: Session = Depends(get_db)):
+def notifications(cut=Depends(Page(40, 200)), user: User = Viewer, db: Session = Depends(get_db)):
     return {"unread": db.scalar(select(func.count()).select_from(Notification).where(Notification.read.is_(False))),
-            "items": [row(n) for n in db.scalars(select(Notification).order_by(Notification.id.desc()).limit(40))]}
+            "items": [row(n) for n in db.scalars(cut(db, select(Notification).order_by(Notification.id.desc())))]}
 
 
 @router.post("/notifications/read", status_code=204)
@@ -158,5 +166,19 @@ def integrations(user: User = Viewer):
 
 
 @router.get("/audit")
-def audit_log(limit: int = Query(100, le=500), user: User = Manager, db: Session = Depends(get_db)):
-    return [{**row(a), "actor": n} for a, n in db.execute(select(AuditLog, User.name).outerjoin(User, User.id == AuditLog.actor_id).order_by(AuditLog.id.desc()).limit(limit))]
+def audit_log(cut=Depends(Page(100, 500)), user: User = Manager, db: Session = Depends(get_db)):
+    return [{**row(a), "actor": n} for a, n in db.execute(cut(db, select(AuditLog, User.name).outerjoin(User, User.id == AuditLog.actor_id).order_by(AuditLog.id.desc())))]
+
+
+@router.get("/status")
+def status(user: User = Manager, db: Session = Depends(get_db)):
+    """Is anything stuck? Background jobs and letters of this workspace, by state."""
+    count = lambda col: dict(db.execute(select(col, func.count()).group_by(col)).all())  # noqa: E731
+    return {"jobs": count(Job.status), "letters": count(Delivery.state)}
+
+
+@router.get("/speed")
+def speed(user: User = Admin, db: Session = Depends(get_db)):
+    """How fast the whole site answered in the last day: the middle, the slowest 5% and the slowest 1%."""
+    return watch.speed(db)["all"]
+

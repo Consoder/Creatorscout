@@ -20,7 +20,7 @@ if config.config_file_name is not None:
 # target_metadata = mymodel.Base.metadata
 from app import models  # noqa: F401
 from app.config import get_settings
-from app.db import Base
+from app.db import Base, set_limits
 
 config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 target_metadata = Base.metadata
@@ -73,8 +73,12 @@ def run_migrations_online() -> None:
             connection=connection, target_metadata=target_metadata
         )
 
+        connection.exec_driver_sql("SET statement_timeout = 0")  # building an index on a big table takes as long as it takes
+        connection.commit()
         with context.begin_transaction():
             context.run_migrations()
+        set_limits(connection)
+        connection.commit()
 
 
 if context.is_offline_mode():

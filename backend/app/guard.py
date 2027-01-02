@@ -6,7 +6,10 @@ import re
 import time
 import uuid
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
+
+from . import watch
 
 log = logging.getLogger("creatorscout.access")
 MAX_BODY = 5_500_000  # a little over the largest CSV the import accepts
@@ -19,6 +22,14 @@ def setup_logs():
     h.setFormatter(logging.Formatter("%(message)s"))
     log.handlers, log.propagate = [h], False
     log.setLevel(logging.INFO)
+
+
+def route(scope) -> str:
+    """The address as written in the code, such as /api/creators/{cid}, so one page is one line in the numbers."""
+    path = getattr(scope.get("route"), "path", None)
+    if not path:
+        return "unknown address"
+    return path if path.startswith("/api") else "/api" + path  # the router may leave its own prefix out
 
 
 class TooBig(Exception):
@@ -72,11 +83,16 @@ class Guard:
             error = type(e).__name__
             if not isinstance(e, TooBig):
                 logging.getLogger("creatorscout").exception("Request %s failed", rid)
+                await run_in_threadpool(watch.record, e, f"{scope['method']} {route(scope)}", rid)
             if not status:
                 await (refuse(413, "That is too big to send") if isinstance(e, TooBig) else refuse(500, f"Something broke on our side. Quote {rid[:8]} if you report it"))
         finally:
+            ms = (time.perf_counter() - start) * 1000
+            watch.times.add(route(scope), status, ms)
+            if watch.times.due:
+                await run_in_threadpool(watch.times.flush)
             # No query strings, bodies, cookies or addresses: those can hold personal details.
-            log.info(json.dumps({"id": rid, "method": scope["method"], "path": scope["path"], "status": status, "ms": round((time.perf_counter() - start) * 1000), **({"error": error} if error else {})}))
+            log.info(json.dumps({"id": rid, "method": scope["method"], "path": scope["path"], "status": status, "ms": round(ms), **({"error": error} if error else {})}))
 
 
 class Bulkhead:

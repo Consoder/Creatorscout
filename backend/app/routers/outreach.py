@@ -9,12 +9,13 @@ from ..config import get_settings
 from ..db import get_db
 from ..llm import tasks as ai
 from ..models import Conversation, Creator, CreatorWork, Delivery, OutreachDraft, User, now
+from ..once import Once
 from ..schemas import CategoryIn, DraftIn, DraftPatch, Note, ReplyIn, SettleIn
 from ..security import Manager, Member, Viewer, audit, person_limit, rate_limit
 from ..services import outreach as svc, post
-from .common import creator_brief, get_or_404, row
+from .common import Page, creator_brief, get_or_404, row
 
-router = APIRouter(tags=["outreach"])
+router = APIRouter(tags=["outreach"], route_class=Once)
 
 
 def last_tries(db: Session, ids: list[int]) -> dict[int, dict]:
@@ -35,9 +36,9 @@ def status(user: User = Viewer, db: Session = Depends(get_db)):
 
 
 @router.get("/drafts")
-def index(status: str | None = None, user: User = Viewer, db: Session = Depends(get_db)):
-    q = select(OutreachDraft).order_by(OutreachDraft.id.desc()).limit(300)
-    drafts = db.scalars(q.where(OutreachDraft.status == status) if status else q).all()
+def index(status: str | None = None, cut=Depends(Page(300, 500)), user: User = Viewer, db: Session = Depends(get_db)):
+    q = select(OutreachDraft).order_by(OutreachDraft.id.desc())
+    drafts = db.scalars(cut(db, q.where(OutreachDraft.status == status) if status else q)).all()
     # Load the authors and their titles in two queries, not two per draft.
     ids, titles = {d.creator_id for d in drafts}, defaultdict(list)
     held = db.scalars(select(Creator).where(Creator.id.in_(ids))).all()  # noqa: F841 - keeps them in the session for view()
@@ -175,10 +176,10 @@ def translate_draft(did: int, user: User = Member, db: Session = Depends(get_db)
 
 
 @router.get("/conversations")
-def threads(limit: int = Query(300, ge=1, le=1000), user: User = Viewer, db: Session = Depends(get_db)):
+def threads(cut=Depends(Page(300, 1000)), user: User = Viewer, db: Session = Depends(get_db)):
     """The newest message of each conversation, newest first."""
     last = select(Conversation.creator_id, func.max(Conversation.id).label("mid")).group_by(Conversation.creator_id).subquery()
-    rows = db.execute(select(Creator, Conversation).join(last, last.c.creator_id == Creator.id).join(Conversation, Conversation.id == last.c.mid).order_by(Conversation.created_at.desc(), Conversation.id.desc()).limit(limit))
+    rows = db.execute(cut(db, select(Creator, Conversation).join(last, last.c.creator_id == Creator.id).join(Conversation, Conversation.id == last.c.mid).order_by(Conversation.created_at.desc(), Conversation.id.desc())))
     return [{"creator": creator_brief(c), "last": row(m)} for c, m in rows]
 
 

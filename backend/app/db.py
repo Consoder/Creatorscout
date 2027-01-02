@@ -26,6 +26,15 @@ def one_at_a_time(db, name: str):
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:n, 0))"), {"n": name})
 
 
+LIMITS = {"statement_timeout": "30s", "lock_timeout": "10s", "idle_in_transaction_session_timeout": "15min"}
+
+
+def set_limits(connection):
+    """Nothing may run, wait for a lock or sit on an open transaction forever. Saved with the account in this database, so
+    it also holds behind a connection pooler, which refuses such settings from the app."""
+    connection.execute(text("DO $$ BEGIN " + " ".join(f"EXECUTE format('ALTER ROLE %I IN DATABASE %I SET {k} = %L', current_user, current_database(), '{v}');" for k, v in LIMITS.items()) + " END $$"))
+
+
 AT_ONCE = 8  # requests served together; jobs and the rate limiter use the connections left over
 engine = create_engine(get_settings().database_url, pool_size=AT_ONCE, max_overflow=8, pool_pre_ping=True, pool_recycle=300, connect_args={"prepare_threshold": None})
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)

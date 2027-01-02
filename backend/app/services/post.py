@@ -18,6 +18,7 @@ from email.policy import SMTP as WIRE
 
 import httpx
 
+from ..breaker import Open, breaker
 from ..config import get_settings
 
 TIMEOUT = 30
@@ -27,6 +28,10 @@ class NotSent(Exception):
     def __init__(self, why: str, again: bool, bad_address: bool = False):
         super().__init__(why[:300])
         self.again, self.bad_address = again, bad_address  # worth another try later? is the address itself the problem?
+
+
+class Down(NotSent):
+    """The mail service itself is in trouble. Counts towards its circuit breaker."""
 
 
 class Unsure(Exception):
@@ -72,7 +77,7 @@ def _smtp(to: str, subject: str, body: str, key: str) -> str | None:
         except smtplib.SMTPAuthenticationError as e:
             raise NotSent(f"The mail server refused our sign-in ({e.smtp_code})", again=False)
         except (OSError, smtplib.SMTPException) as e:  # the text was not handed over yet
-            raise NotSent(str(e) or type(e).__name__, again=True)
+            raise Down(str(e) or type(e).__name__, again=True)
         try:
             need(srv.data(raw))
         except smtplib.SMTPDataError as e:  # the server said no before taking the text
@@ -91,18 +96,23 @@ def _resend(to: str, subject: str, body: str, key: str) -> str | None:
     try:
         r = httpx.post("https://api.resend.com/emails", timeout=TIMEOUT, json=letter, headers={"Authorization": f"Bearer {s.resend_api_key}", "Idempotency-Key": key})
     except httpx.HTTPError as e:
-        raise NotSent(f"The mail service could not be reached ({type(e).__name__})", again=True)  # safe: the key stops a second copy
+        raise Down(f"The mail service could not be reached ({type(e).__name__})", again=True)  # safe: the key stops a second copy
     if r.status_code == 200:
         return r.json().get("id")
     why = r.json().get("message", "") if "json" in r.headers.get("content-type", "") else ""
-    raise NotSent(f"HTTP {r.status_code} {why}".strip(), again=r.status_code in (408, 409, 429) or r.status_code >= 500)
+    busy = r.status_code == 429 or r.status_code >= 500
+    raise (Down if busy else NotSent)(f"HTTP {r.status_code} {why}".strip(), again=busy or r.status_code in (408, 409))
 
 
 def hand_over(mode: str, to: str, subject: str, body: str, key: str) -> str | None:
     """Returns the mail service's own id for the letter, when it has one."""
     if not ready():
         raise NotSent("Email is not connected. Set the mail settings first", again=False)
-    return {"smtp": _smtp, "resend": _resend}[mode](to, subject, body, key)
+    try:
+        with breaker(f"mail ({mode})").watch(Down, Unsure):
+            return {"smtp": _smtp, "resend": _resend}[mode](to, subject, body, key)
+    except Open as e:
+        raise NotSent(str(e), again=True)
 
 
 def signed(secret: str, body: bytes, msg_id: str, sent_at: str, signatures: str, within: int = 300) -> bool:

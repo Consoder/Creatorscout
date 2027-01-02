@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..models import Conversation, CreatorScore, OutreachDraft, OutreachEvent, PipelineEvent
 from ..pipeline import ORDER
 from ..scoring import FACTORS
-from .creators import active_config
+from .creators import current_weights
 
 BANDS = (("70 to 100", 70, 101), ("45 to 69", 45, 70), ("0 to 44", 0, 45))
 POSITIVE = ("interested", "requests_meeting", "requests_info")
@@ -120,4 +120,4 @@ def evaluate(db: Session) -> dict:
               _table("meeting", contacted, reached("meeting")), _table("onboarded", contacted, reached("onboarded"))]
     rows = [([next((p["points"] / p["max"] for p in parts if p["factor"] == k and p["max"]), 0) for k in FACTORS], cid in positive) for cid, (_, parts) in contacted.items()]
     return {"outcomes": tables, "real_letters": len(contacted), "needed": {"to_read": ENOUGH, "to_learn": TO_LEARN},
-            "suggestion": suggest([r[0] for r in rows], [r[1] for r in rows], active_config(db).weights) if rows else None}
+            "suggestion": suggest([r[0] for r in rows], [r[1] for r in rows], current_weights(db)) if rows else None}

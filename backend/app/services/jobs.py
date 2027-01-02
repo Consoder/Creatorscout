@@ -24,11 +24,13 @@ from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
 
+from .. import watch
 from ..config import get_settings
 from ..db import EVERYONE, SessionLocal, enter, one_at_a_time
 from ..discovery import googlebooks, http, openlibrary, wikidata
 from ..discovery.base import Query
 from ..models import Campaign, CampaignCreator, Creator, Job, now
+from ..trace import tracer
 from . import analytics, community, creators, outreach
 from .notify import notify
 
@@ -180,7 +182,8 @@ def execute(job_id: int):
         with Heartbeat(job_id, worker):
             try:
                 try:
-                    RUNNERS[job.kind](db, job)
+                    with tracer.start_as_current_span(f"job {job.kind}", record_exception=False):
+                        RUNNERS[job.kind](db, job)
                     hold(db, job)
                     job.status, job.finished_at = "done", now()
                     db.commit()
@@ -189,6 +192,8 @@ def execute(job_id: int):
                 except Exception as e:
                     log.exception("Job %s failed", job_id)
                     db.rollback()
+                    if not isinstance(e, http.SourceError):  # a source that is down is no bug of ours
+                        watch.record(e, f"job {job.kind}", f"job {job_id}")
                     job = db.get(Job, job_id)
                     hold(db, job)
                     _failed(db, job, str(e)[:1000] if isinstance(e, http.SourceError) else f"{type(e).__name__}: {str(e)[:500]}", again=not isinstance(e, PERMANENT))
@@ -271,14 +276,16 @@ def sweep(most: int = 5) -> list[int]:
 def tidy():
     sweep()
     outreach.sweep_outbox()
+    watch.times.flush()
 
 
 def keep_sweeping(stop: threading.Event):
     while not stop.wait(SWEEP):
         try:
             tidy()
-        except Exception:
+        except Exception as e:
             log.exception("The sweep failed")
+            watch.record(e, "sweep")
 
 
 class AfterResponse:

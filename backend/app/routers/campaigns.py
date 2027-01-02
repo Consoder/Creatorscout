@@ -6,12 +6,13 @@ from ..config import get_settings
 from ..db import get_db
 from ..discovery import csv_import
 from ..models import Campaign, CampaignCreator, Creator, Job, User
+from ..once import Once
 from ..schemas import CampaignIn
 from ..security import Manager, Member, Viewer, audit, person_limit
 from ..services import creators as svc, jobs
-from .common import get_or_404, row
+from .common import Page, get_or_404, row
 
-router = APIRouter(tags=["campaigns"])
+router = APIRouter(tags=["campaigns"], route_class=Once)
 MAX_UPLOAD = 5_000_000
 
 
@@ -29,8 +30,8 @@ def views(db: Session, rows: list[Campaign]):
 
 
 @router.get("/campaigns")
-def index(user: User = Viewer, db: Session = Depends(get_db)):
-    return views(db, list(db.scalars(select(Campaign).order_by(Campaign.id.desc()))))
+def index(cut=Depends(Page(100, 500)), user: User = Viewer, db: Session = Depends(get_db)):
+    return views(db, list(db.scalars(cut(db, select(Campaign).order_by(Campaign.id.desc())))))
 
 
 @router.post("/campaigns", status_code=201)
@@ -102,9 +103,9 @@ def import_csv(cid: int, file: UploadFile, user: User = Member, db: Session = De
 
 
 @router.get("/jobs")
-def job_list(status: str = "failed", user: User = Manager, db: Session = Depends(get_db)):
-    """The newest 100 jobs in one state. Failed ones used up their tries and wait for a person."""
-    return [row(j) for j in db.scalars(select(Job).where(Job.status == status).order_by(Job.id.desc()).limit(100))]
+def job_list(status: str = "failed", cut=Depends(Page(100, 500)), user: User = Manager, db: Session = Depends(get_db)):
+    """The newest jobs in one state. Failed ones used up their tries and wait for a person."""
+    return [row(j) for j in db.scalars(cut(db, select(Job).where(Job.status == status).order_by(Job.id.desc())))]
 
 
 @router.post("/jobs/{jid}/retry", status_code=202, dependencies=[person_limit("job-retry", 10, 60)])

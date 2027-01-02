@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     environment: str = "development"  # "production" enforces a real secret and secure cookies
     database_url: str = "postgresql+psycopg://creatorscout:creatorscout@127.0.0.1:5433/creatorscout"
     redis_url: str = "redis://127.0.0.1:6380/0"
+    # A Redis address for saving the heavy number pages for a minute. Empty works them out every time.
+    cache_url: str = ""
+    # Whoever sends this as a Bearer token may read /api/metrics. Empty turns that page off.
+    metrics_token: str = ""
     secret_key: str = DEV_SECRET
     session_hours: int = 12
     # The address people open. Password links point here; it is never taken from the request, which a visitor controls.

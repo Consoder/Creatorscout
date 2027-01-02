@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..breaker import Open, breaker
 from ..config import get_settings
 from ..db import EVERYONE
 from ..models import LLMCall, Organization, now
@@ -22,6 +23,10 @@ PRICES = {"claude-opus-5-6": (4, 20), "claude-sonnet-5-6": (2, 10), "claude-haik
 
 class LLMError(RuntimeError):
     pass
+
+
+class ModelDown(LLMError):
+    """The service is unreachable, overloaded or out of allowance. Counts towards its circuit breaker."""
 
 
 @dataclass
@@ -59,9 +64,9 @@ def _anthropic(model, system, user, schema, usage):
         r = client.messages.parse(model=model, max_tokens=16000, system=system,
                                   messages=[{"role": "user", "content": user}], output_format=schema)
     except anthropic.APIStatusError as e:
-        raise LLMError(f"Anthropic returned HTTP {e.status_code}") from e
+        raise (ModelDown if e.status_code == 429 or e.status_code >= 500 else LLMError)(f"Anthropic returned HTTP {e.status_code}") from e
     except anthropic.APIConnectionError as e:
-        raise LLMError("Anthropic could not be reached") from e
+        raise ModelDown("Anthropic could not be reached") from e
     usage.input, usage.output = r.usage.input_tokens, r.usage.output_tokens
     if r.stop_reason != "end_turn" or r.parsed_output is None:
         raise LLMError(f"No usable output ({r.stop_reason})")
@@ -76,7 +81,7 @@ def _openai(model, system, user, schema, usage):
     payload = {"model": model, "messages": messages, "response_format": {"type": "json_object"}}
     if "openrouter.ai" in s.openai_base_url:
         payload["reasoning"] = {"effort": "low"}  # these are short writing and sorting tasks
-    last = ""
+    last, trouble = "", LLMError
     for n in range(3):
         if n:
             time.sleep(2 ** n)
@@ -85,11 +90,12 @@ def _openai(model, system, user, schema, usage):
                            headers={"Authorization": f"Bearer {s.openai_api_key}"},
                            json=payload)
         except httpx.HTTPError as e:
-            last = type(e).__name__
+            last, trouble = type(e).__name__, ModelDown
             continue
         if r.status_code != 200:
-            last = f"HTTP {r.status_code}"
+            last, trouble = f"HTTP {r.status_code}", LLMError
             if r.status_code in (429, 500, 502, 503):
+                trouble = ModelDown
                 continue
             break
         data = r.json()
@@ -100,8 +106,8 @@ def _openai(model, system, user, schema, usage):
         try:
             return schema.model_validate_json(data["choices"][0]["message"]["content"] or "")
         except (ValidationError, KeyError, IndexError):
-            last = "the reply did not match the schema"
-    raise LLMError(f"The model call failed: {last}")
+            last, trouble = "the reply did not match the schema", LLMError
+    raise trouble(f"The model call failed: {last}")
 
 
 def generate(db: Session, task: str, version: str, system: str, user: str, schema: type[T], fallback: Callable[[], T], use_ai: bool = True) -> tuple[T, str]:
@@ -112,7 +118,10 @@ def generate(db: Session, task: str, version: str, system: str, user: str, schem
     provider, model = which
     usage, start, error, out = Usage(), time.monotonic(), None, None
     try:
-        out = {"anthropic": _anthropic, "openai": _openai}[provider](model, system, user, schema, usage)
+        with breaker("language model").watch(ModelDown):
+            out = {"anthropic": _anthropic, "openai": _openai}[provider](model, system, user, schema, usage)
+    except Open:  # it just failed several times: don't make people wait for it again
+        return fallback(), TEMPLATE
     except (LLMError, ValidationError) as e:
         error = str(e)[:500]
     s = get_settings()

@@ -1,4 +1,7 @@
-fastapi>=0.115
+fastapi>=0.170
+opentelemetry-sdk>=1.40
+opentelemetry-exporter-otlp-proto-http>=1.40
+redis>=5.2
 uvicorn[standard]>=0.32
 sqlalchemy>=2.0.36
 psycopg[binary]>=3.2

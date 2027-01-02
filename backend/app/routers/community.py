@@ -8,22 +8,23 @@ from ..config import get_settings
 from .. import workspace
 from ..db import enter, get_db
 from ..models import CommunityMembership, CommunityMessage, Creator, User
+from ..once import Once
 from ..schemas import MembershipIn, MessageIn, Messages, ResponseIn
 from ..security import Member, Viewer, audit, person_limit, rate_limit
 from ..services import community as svc
-from .common import creator_brief, get_or_404, row
+from .common import Page, creator_brief, get_or_404, row
 
-router = APIRouter(prefix="/community", tags=["community"])
+router = APIRouter(prefix="/community", tags=["community"], route_class=Once)
 
 
 @router.get("/messages")
-def messages(status: str | None = None, platform: str | None = None, user: User = Viewer, db: Session = Depends(get_db)):
-    q = select(CommunityMessage, Creator).outerjoin(Creator, Creator.id == CommunityMessage.creator_id).order_by(CommunityMessage.posted_at.desc()).limit(300)
+def messages(status: str | None = None, platform: str | None = None, cut=Depends(Page(300, 500)), user: User = Viewer, db: Session = Depends(get_db)):
+    q = select(CommunityMessage, Creator).outerjoin(Creator, Creator.id == CommunityMessage.creator_id).order_by(CommunityMessage.posted_at.desc(), CommunityMessage.id.desc())
     if status:
         q = q.where(CommunityMessage.status == status)
     if platform:
         q = q.where(CommunityMessage.platform == platform)
-    return [{**row(m), "creator": creator_brief(c) if c else None} for m, c in db.execute(q)]
+    return [{**row(m), "creator": creator_brief(c) if c else None} for m, c in db.execute(cut(db, q))]
 
 
 def _ingest(db, items: list[MessageIn]):

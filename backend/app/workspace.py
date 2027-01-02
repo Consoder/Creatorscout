@@ -20,7 +20,7 @@ from .models import NO_LOGIN, Organization, User, now
 IDLE = timedelta(hours=24)
 BUSY = timedelta(hours=1)
 MOST = 40  # copies kept at once: about 3 MB each
-LEAVE_OUT = {"llm_calls", "sessions", "password_resets"}
+LEAVE_OUT = {"llm_calls", "sessions", "password_resets", "answers"}
 LINKS = {r"(/creators/)(\d+)": "creators", r"(creator=)(\d+)": "creators", r"(/campaigns/)(\d+)": "campaigns", r"(campaign=)(\d+)": "campaigns", r"^(high:)(\d+)$": "creators", r"^(unanswered:)(\d+)$": "community_messages"}
 ENTITIES = {"creator": "creators", "campaign": "campaigns", "draft": "outreach_drafts", "task": "engagement_tasks", "community": "community_messages", "scoring": "scoring_configs"}
 PARAMS = {"creator_id": "creators", "creator_ids": "creators", "draft_id": "outreach_drafts", "actor_id": "users"}

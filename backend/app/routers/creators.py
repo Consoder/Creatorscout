@@ -9,13 +9,14 @@ from ..models import (AuditLog, Campaign, CampaignCreator, CommunityMembership, 
                       PipelineEvent, Task, User, now)
 from ..normalise import COUNTRIES, LANGUAGES, name_key
 from ..pipeline import STAGES, allowed_manual, move
+from ..once import Once
 from ..schemas import ContactIn, CreatorPatch, Ids, StageIn
 from ..security import ROLES, Manager, Member, Viewer, audit, person_limit
 from ..services import analytics, creators as svc, jobs, outreach
 from ..services.notify import close_tasks
-from .common import creator_brief, get_or_404, row
+from .common import Page, creator_brief, get_or_404, row
 
-router = APIRouter(tags=["creators"])
+router = APIRouter(tags=["creators"], route_class=Once)
 SORTS = {"score": Creator.fit_score.desc().nulls_last(), "name": Creator.name.asc(), "newest": Creator.created_at.desc()}
 
 
@@ -177,13 +178,12 @@ def board(campaign: int | None = None, user: User = Viewer, db: Session = Depend
 
 
 @router.get("/duplicates")
-def duplicates(user: User = Viewer, db: Session = Depends(get_db)):
+def duplicates(cut=Depends(Page(200, 500)), user: User = Viewer, db: Session = Depends(get_db)):
     out = []
     one, two = aliased(Creator), aliased(Creator)
-    for p, a, b in db.execute(select(DuplicatePair, one, two).join(one, one.id == DuplicatePair.a_id).join(two, two.id == DuplicatePair.b_id)
-                              .where(DuplicatePair.status == "open").order_by(DuplicatePair.similarity.desc(), DuplicatePair.id).limit(200)):
-        if not (a.merged_into_id or b.merged_into_id):
-            out.append({**row(p), "a": creator_brief(a), "b": creator_brief(b)})
+    for p, a, b in db.execute(cut(db, select(DuplicatePair, one, two).join(one, one.id == DuplicatePair.a_id).join(two, two.id == DuplicatePair.b_id)
+                              .where(DuplicatePair.status == "open", one.merged_into_id.is_(None), two.merged_into_id.is_(None)).order_by(DuplicatePair.similarity.desc(), DuplicatePair.id))):
+        out.append({**row(p), "a": creator_brief(a), "b": creator_brief(b)})
     return out
 
 

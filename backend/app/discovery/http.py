@@ -7,6 +7,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from ..breaker import Open, breaker
 from ..config import get_settings
 
 
@@ -19,6 +20,10 @@ def user_agent() -> str:
     s = get_settings()
     contact = f" ({s.http_contact})" if s.http_contact else ""
     return f"{s.http_user_agent}{contact} httpx/{httpx.__version__}"
+
+
+class Down(SourceError):
+    """The source itself is in trouble. Counts towards its circuit breaker."""
 
 
 # Wikimedia robot policy: one request at a time, under 5 per second. Open Library asks for restraint too.
@@ -49,7 +54,15 @@ def client(timeout: float = 30) -> httpx.Client:
 
 def get_json(c: httpx.Client, url: str, params: dict | None = None, attempts: int = 3) -> dict:
     host = urlparse(url).hostname
-    last = ""
+    try:
+        with breaker(host).watch(Down):
+            return _get_json(c, url, params, attempts, host)
+    except Open as e:
+        raise SourceError(str(e))
+
+
+def _get_json(c: httpx.Client, url: str, params: dict | None, attempts: int, host: str) -> dict:
+    last, trouble = "", Down
     for n in range(attempts):
         if n:
             time.sleep(wait)
@@ -70,11 +83,12 @@ def get_json(c: httpx.Client, url: str, params: dict | None = None, attempts: in
             continue
         last = f"HTTP {r.status_code}"
         if r.status_code not in (429, 500, 502, 503, 504):
+            trouble = SourceError  # it answered, it just has nothing for this question
             break
         retry_after = r.headers.get("retry-after", "")
         if retry_after.isdigit():
             wait = min(int(retry_after), 30)
-    raise SourceError(f"{host} did not return data ({last})")
+    raise trouble(f"{host} did not return data ({last})")
 
 
 def assert_public_url(url: str):

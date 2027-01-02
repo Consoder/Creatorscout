@@ -203,6 +203,11 @@ def active_config(db: Session) -> ScoringConfig:
     return cfg
 
 
+def current_weights(db: Session) -> dict:
+    """Only looks, so pages that just show numbers save nothing."""
+    return db.scalar(select(ScoringConfig.weights).where(ScoringConfig.active).order_by(ScoringConfig.id.desc()).limit(1)) or DEFAULT_WEIGHTS
+
+
 def latest_campaign(db: Session, creator_id: int) -> Campaign | None:
     return db.scalar(select(Campaign).join(CampaignCreator, CampaignCreator.campaign_id == Campaign.id)
                      .where(CampaignCreator.creator_id == creator_id).order_by(CampaignCreator.id.desc()).limit(1))

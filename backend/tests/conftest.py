@@ -10,13 +10,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from app import models as m, workspace
+from app import models as m, watch, workspace
 from app.config import get_settings
-from app.db import Base, SessionLocal, engine
+from app.db import Base, SessionLocal, engine, set_limits
 from app.discovery.base import AuthorRecord, WorkRecord
 from app.main import app
 from app.security import hash_password
 
+watch.EVERY = 1e9  # request times are saved when a test says so, not in the middle of another one
 HASH = hash_password("correct horse battery")
 
 
@@ -31,6 +32,9 @@ def schema():
         c.execute(text(f'alter database "{url.database}" set synchronous_commit = off'))  # throwaway data: don't wait for the disk
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    with engine.begin() as c:
+        set_limits(c)
+    engine.dispose()  # only new connections get them
 
 
 @pytest.fixture(autouse=True)

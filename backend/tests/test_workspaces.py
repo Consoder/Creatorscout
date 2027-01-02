@@ -16,7 +16,7 @@ from .conftest import HASH, author
 from .test_scale import fill
 
 GETS = ["/home", "/creators", "/creators?q=aa", "/pipeline", "/analytics/overview", "/analytics/details", "/analytics/evaluation", "/drafts", "/outreach/status", "/conversations", "/tasks", "/tasks?status=done", "/campaigns", "/duplicates",
-        "/notifications", "/jobs", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement", "/auth/sessions"]
+        "/notifications", "/jobs", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement", "/auth/sessions", "/status"]
 
 
 def other_team(name="Rivals", role="admin"):
@@ -46,7 +46,7 @@ def test_every_page_reads_the_same_after_another_team_moves_in(db, login):
 
 def test_all_lists_are_covered_by_that_test():
     """A new list has to be added to GETS, or to the reasons below for leaving it out."""
-    same_for_all = {"/meta", "/sources", "/integrations", "/auth/demo", "/auth/me", "/health"}
+    same_for_all = {"/meta", "/sources", "/integrations", "/auth/demo", "/auth/me", "/health", "/speed"}
     paths = {p.removeprefix("/api") for p, verbs in app.openapi()["paths"].items() if "get" in verbs and "{" not in p}
     assert paths - same_for_all == {p.split("?")[0] for p in GETS}
 
@@ -100,7 +100,7 @@ def test_code_that_forgets_the_workspace_gets_an_error_not_data(db):
 
 
 def test_every_table_belongs_to_a_workspace():
-    shared = {"organizations", "rate_hits"}
+    shared = {"organizations", "rate_hits", "request_stats", "error_groups"}  # the last two hold counts for the whole server, and no names
     assert {t.name for t in Base.metadata.sorted_tables if "organization_id" not in t.c} == shared
 
 

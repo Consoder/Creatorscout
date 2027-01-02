@@ -418,6 +418,42 @@ class AuditLog(TS, Tenant, Base):
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class Answer(TS, Tenant, Base):
+    """The answer to a request that carried an Idempotency-Key, kept for an hour. Gone with the session it belongs to."""
+    __tablename__ = "answers"
+    __table_args__ = (UniqueConstraint("session_id", "key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = fk("sessions.id")
+    key: Mapped[str] = mapped_column(String(100))
+    what: Mapped[str] = mapped_column(String(64))  # fingerprint of the request
+    status: Mapped[int | None] = mapped_column(Integer)  # empty while it is being worked on
+    body: Mapped[str | None] = mapped_column(Text)
+
+
+class RequestStat(Base):
+    """How many requests took about how long, in one hour. See watch.py."""
+    __tablename__ = "request_stats"
+    hour: Mapped[int] = mapped_column(Integer, primary_key=True)
+    route: Mapped[str] = mapped_column(String(120), primary_key=True)
+    bucket: Mapped[int] = mapped_column(Integer, primary_key=True)
+    broke: Mapped[bool] = mapped_column(Boolean, primary_key=True)
+    n: Mapped[int] = mapped_column(Integer)
+
+
+class ErrorGroup(Base):
+    """One kind of unexpected error at one place. Holds no message and no personal detail."""
+    __tablename__ = "error_groups"
+    __table_args__ = (UniqueConstraint("kind", "place", "route"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(80))
+    place: Mapped[str] = mapped_column(String(160))
+    route: Mapped[str] = mapped_column(String(160))
+    n: Mapped[int] = mapped_column(Integer)
+    first_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_ref: Mapped[str] = mapped_column(String(80))  # the request or job whose log line has the details
+
+
 class RateHit(Base):
     """How often one visitor did one thing in one time slot. The visitor is stored only as a keyed hash."""
     __tablename__ = "rate_hits"
