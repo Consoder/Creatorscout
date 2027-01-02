@@ -93,6 +93,9 @@ class Creator(TS, Tenant, Base):
     website: Mapped[str | None] = mapped_column(String(500))
     wikipedia_url: Mapped[str | None] = mapped_column(String(500))
     contact_email: Mapped[str | None] = mapped_column(String(255))
+    contact_status: Mapped[str | None] = mapped_column(String(12))  # discovered | unverified | verified | bounced | invalid | suppressed
+    contact_source: Mapped[str | None] = mapped_column(String(700))  # where the address was found, or confirmed
+    contact_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     socials: Mapped[dict] = mapped_column(JSON, default=dict)
     wikidata_id: Mapped[str | None] = mapped_column(String(30))
     openlibrary_id: Mapped[str | None] = mapped_column(String(30))
@@ -113,10 +116,13 @@ class Creator(TS, Tenant, Base):
     works: Mapped[list["CreatorWork"]] = relationship(cascade="all, delete-orphan")
     sources: Mapped[list["CreatorSource"]] = relationship(cascade="all, delete-orphan")
 
-    @validates("name_key", "website")
-    def _search_keys(self, field, value):
-        """The searchable forms always follow the fields they come from."""
-        if field == "name_key":
+    @validates("name_key", "website", "contact_email")
+    def _follow(self, field, value):
+        """What depends on a field always follows it. A new address has never been checked, whatever the old one was."""
+        if field == "contact_email":
+            if value != self.contact_email:
+                self.contact_status, self.contact_source, self.contact_checked_at = "unverified" if value else None, None, None
+        elif field == "name_key":
             self.name_parts = similar.pieces(value)
         else:
             self.site_key = (website_key(value) or None) and website_key(value)[:300]
@@ -198,7 +204,7 @@ class OutreachDraft(TS, Tenant, Base):
     translation_stale: Mapped[bool] = mapped_column(Boolean, default=False)
     evidence: Mapped[list] = mapped_column(JSON, default=list)
     generated_by: Mapped[str] = mapped_column(String(80))
-    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending|approved|rejected|sending|sent|failed
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending|approved|rejected|sending|unsure|sent|failed
     review_note: Mapped[str | None] = mapped_column(Text)
     reviewed_by: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -209,10 +215,32 @@ class OutreachEvent(TS, Tenant, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     creator_id: Mapped[int] = fk("creators.id")
     draft_id: Mapped[int | None] = fk("outreach_drafts.id", nullable=True, ondelete="SET NULL")
-    event: Mapped[str] = mapped_column(String(20), index=True)  # sent | delivered | replied | failed
+    event: Mapped[str] = mapped_column(String(20), index=True)  # sent | delivered | bounced | replied | failed
     channel: Mapped[str] = mapped_column(String(20))
     detail: Mapped[str | None] = mapped_column(Text)
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Delivery(TS, Tenant, Base):
+    """The outbox. A row is saved together with the decision to send, before anything leaves, so a crash never loses a letter.
+
+    waiting > sending > sent > delivered | bounced. From sending also: back to waiting (it surely didn't go out),
+    failed (and never will), or unsure (it may have gone out, and a person has to look)."""
+    __tablename__ = "deliveries"
+    __table_args__ = (Index("ix_deliveries_due", "state", "next_try_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    draft_id: Mapped[int] = fk("outreach_drafts.id")
+    creator_id: Mapped[int] = fk("creators.id")
+    actor_id: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
+    key: Mapped[str] = mapped_column(String(32), unique=True)  # the same for every try, so the mail service can spot a repeat
+    provider: Mapped[str] = mapped_column(String(12))  # simulated | smtp | resend
+    provider_id: Mapped[str | None] = mapped_column(String(120))
+    address: Mapped[str | None] = mapped_column(String(255))  # cleared once the outcome is known
+    state: Mapped[str] = mapped_column(String(12), default="waiting")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class Conversation(TS, Tenant, Base):

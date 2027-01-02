@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import timedelta
 
+from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import Text, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from ..discovery import http, openlibrary, website, wikidata
 from ..discovery.base import AuthorRecord, WorkRecord
 from ..llm import tasks as ai
 from ..models import (Campaign, CampaignCreator, CommunityMembership, CommunityMessage, Conversation, Creator, CreatorScore, CreatorSource,
-                      CreatorWork, DuplicatePair, Notification, OutreachDraft, OutreachEvent, PipelineEvent, ScoringConfig, Suppression, now)
+                      CreatorWork, Delivery, DuplicatePair, Notification, OutreachDraft, OutreachEvent, PipelineEvent, ScoringConfig, Suppression, now)
 from ..normalise import detect_genres, detect_series, import_key, name_key, title_key, website_key
 from ..pipeline import ORDER, move, record_discovery
 from ..scoring import DEFAULT_THRESHOLDS, DEFAULT_WEIGHTS, ScoreInput, score
@@ -25,6 +26,24 @@ def suppression_keys(c: Creator) -> list[str]:
 
 def is_suppressed(db: Session, c: Creator) -> bool:
     return c.suppressed or bool(db.scalar(select(Suppression.id).where(Suppression.key.in_(suppression_keys(c))).limit(1)))
+
+
+class BadAddress(ValueError):
+    pass
+
+
+def check_address(email: str):
+    """Is it written correctly, and does its domain accept mail at all? It can't tell whose mailbox it is: a person has to."""
+    try:
+        validate_email(email, check_deliverability=True, timeout=5)
+    except EmailNotValidError as e:
+        raise BadAddress(str(e))
+
+
+def verify_contact(c: Creator, source_url: str):
+    """A person confirmed on `source_url` that this address belongs to this writer."""
+    check_address(c.contact_email)
+    c.contact_status, c.contact_source, c.contact_checked_at = "verified", source_url[:700], now()
 
 
 # --- Ingest ---------------------------------------------------------------------------------------------------------
@@ -55,6 +74,9 @@ def apply_record(db: Session, c: Creator, r: AuthorRecord):
     for f in ("country", "birth_year", "description", "website", "wikipedia_url", "contact_email", "cover"):
         if getattr(c, f) is None and getattr(r, f):
             setattr(c, f, getattr(r, f))
+            if f == "contact_email":
+                c.contact_status = "unverified" if r.source in ("csv", "manual") else "discovered"  # typed by someone, or read on a public page
+                c.contact_source = next((x.url for x in r.facts if x.field == f), r.url)[:700]
     for f in ("wikidata_id", "openlibrary_id"):
         v = getattr(r, f)
         if v and getattr(c, f) is None and not db.scalar(select(Creator.id).where(getattr(Creator, f) == v, Creator.id != c.id)):
@@ -149,6 +171,8 @@ def merge(db: Session, keep: Creator, drop: Creator, actor_id=None):
     for f in ("country", "birth_year", "description", "website", "wikipedia_url", "contact_email", "cover"):
         if getattr(keep, f) is None:
             setattr(keep, f, getattr(drop, f))
+            if f == "contact_email":
+                keep.contact_status, keep.contact_source, keep.contact_checked_at = drop.contact_status, drop.contact_source, drop.contact_checked_at
     for f in ("languages", "genres", "occupations"):
         setattr(keep, f, list(dict.fromkeys(getattr(keep, f) + getattr(drop, f))))
     keep.socials = {**drop.socials, **keep.socials}
@@ -159,7 +183,7 @@ def merge(db: Session, keep: Creator, drop: Creator, actor_id=None):
     db.execute(delete(CreatorWork).where(CreatorWork.creator_id == drop.id, CreatorWork.title_key.in_(have)))
     mine = set(db.scalars(select(CampaignCreator.campaign_id).where(CampaignCreator.creator_id == keep.id)))
     db.execute(delete(CampaignCreator).where(CampaignCreator.creator_id == drop.id, CampaignCreator.campaign_id.in_(mine)))
-    for m in (CreatorWork, CreatorSource, CampaignCreator, OutreachDraft, OutreachEvent, Conversation, CommunityMembership, CommunityMessage):
+    for m in (CreatorWork, CreatorSource, CampaignCreator, OutreachDraft, Delivery, OutreachEvent, Conversation, CommunityMembership, CommunityMessage):
         db.execute(update(m).where(m.creator_id == drop.id).values(creator_id=keep.id))
     close_tasks(db, creator_id=drop.id)
     drop.merged_into_id = keep.id
@@ -292,6 +316,6 @@ def apply_retention(db: Session, days: int) -> int:
     last_move = select(func.max(PipelineEvent.created_at)).where(PipelineEvent.creator_id == Creator.id).scalar_subquery()
     early = [s for s in ORDER if ORDER[s] < ORDER["contacted"]] + ["rejected"]
     ids = list(db.scalars(select(Creator.id).where(Creator.contact_email.is_not(None), Creator.stage.in_(early), last_move < cutoff)))
-    db.execute(update(Creator).where(Creator.id.in_(ids)).values(contact_email=None))
+    db.execute(update(Creator).where(Creator.id.in_(ids)).values(contact_email=None, contact_status=None, contact_source=None, contact_checked_at=None))
     db.execute(delete(CreatorSource).where(CreatorSource.creator_id.in_(ids), CreatorSource.field == "contact_email"))
     return len(ids)

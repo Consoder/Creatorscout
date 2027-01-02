@@ -18,8 +18,8 @@ def run_job(job_id: int):
 
 @celery_app.task
 def sweep_jobs():
-    from .services.jobs import sweep
-    sweep()
+    from .services.jobs import tidy
+    tidy()
 
 
 @celery_app.task

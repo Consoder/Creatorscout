@@ -18,4 +18,4 @@ def get_or_404(db: Session, model, id_: int, label: str):
 
 def creator_brief(c: Creator) -> dict:
     return {k: getattr(c, k) for k in ("id", "name", "country", "languages", "genres", "description", "stage", "fit_score", "priority", "research_status",
-                                       "verification", "first_source", "suppressed", "website", "wikipedia_url", "cover")}
+                                       "verification", "first_source", "suppressed", "website", "wikipedia_url", "cover", "contact_status")}

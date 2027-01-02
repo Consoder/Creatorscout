@@ -268,10 +268,15 @@ def sweep(most: int = 5) -> list[int]:
     return ids
 
 
+def tidy():
+    sweep()
+    outreach.sweep_outbox()
+
+
 def keep_sweeping(stop: threading.Event):
     while not stop.wait(SWEEP):
         try:
-            sweep()
+            tidy()
         except Exception:
             log.exception("The sweep failed")
 
@@ -293,7 +298,7 @@ class AfterResponse:
             await self.app(scope, receive, send)
             if get_settings().task_mode == "request" and time.monotonic() - self.swept > SWEEP:
                 self.swept = time.monotonic()
-                await run_in_threadpool(sweep)
+                await run_in_threadpool(tidy)
             while later:
                 await run_in_threadpool(execute, later.pop(0))
         finally:

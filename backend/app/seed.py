@@ -18,7 +18,7 @@ from sqlalchemy import func, select, update
 from .config import get_settings
 from .db import EVERYONE, SessionLocal, enter
 from .discovery.base import AuthorRecord, Fact, WorkRecord
-from .models import (Campaign, CommunityMembership, Conversation, Creator, Job, OutreachDraft, OutreachEvent, PipelineEvent, User, now)
+from .models import (Campaign, CommunityMembership, Conversation, Creator, Delivery, Job, OutreachDraft, OutreachEvent, PipelineEvent, User, now)
 from .normalise import COUNTRIES, LANGUAGES, name_key
 from .pipeline import move
 from .security import hash_password
@@ -94,9 +94,9 @@ def main(per_campaign: int | None = None):
 
         def stamp(c: Creator, at, simulated=True):
             """Backdate what the last step created."""
-            for m in (PipelineEvent, OutreachDraft, OutreachEvent, Conversation):
+            for m in (PipelineEvent, OutreachDraft, Delivery, OutreachEvent, Conversation):
                 values = {"created_at": at}
-                if simulated and m is not OutreachDraft:
+                if simulated and m not in (OutreachDraft, Delivery):
                     values["simulated"] = True
                 db.execute(update(m).where(m.creator_id == c.id, m.created_at >= start).values(**values))
             db.flush()

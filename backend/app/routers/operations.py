@@ -10,7 +10,7 @@ from ..normalise import COUNTRIES, GENRES, LANGUAGES
 from ..pipeline import STAGES
 from ..schemas import ScoringIn, TaskIn, TaskPatch
 from ..security import Admin, Manager, Member, Viewer, audit
-from ..services import analytics, creators as csvc, jobs
+from ..services import analytics, creators as csvc, jobs, post
 from ..services.notify import add_task
 from .common import get_or_404, row
 
@@ -141,7 +141,7 @@ def integrations(user: User = Viewer):
     llm = provider.active()
     return [
         {"name": "Language model", "ready": bool(llm), "detail": " / ".join(llm) if llm else "Not connected. Drafts, summaries and classifications come from templates and rules"},
-        {"name": "Email", "ready": s.email_mode == "smtp" and bool(s.smtp_host), "detail": "Connected through SMTP" if s.email_mode == "smtp" else "Simulated. Nothing is sent to anyone"},
+        {"name": "Email", "ready": post.ready(), "detail": {"smtp": "Connected through SMTP", "resend": "Connected through Resend"}.get(s.email_mode, "Simulated. Nothing is sent to anyone") if post.ready() or not post.real() else "Switched on, but the mail settings are missing"},
         {"name": "Discord", "ready": bool(s.discord_bot_token and s.ingest_token), "detail": "Bot token set" if s.discord_bot_token else "No bot token. Messages can be imported"},
         {"name": "Reddit and Facebook", "ready": False, "detail": "Import only. No account is connected"},
         {"name": "Google Books", "ready": bool(s.google_books_api_key), "detail": "API key set" if s.google_books_api_key else "Needs an API key"},

@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.discovery import http
 from app.main import app
 from app.pipeline import TransitionError, move
-from app.services import analytics, creators, jobs, outreach
+from app.services import analytics, creators, jobs, outreach, post
 
 from .conftest import author
 
@@ -161,16 +161,21 @@ def test_smtp_failure_sends_nothing_and_limit_holds(db, login, qualified, monkey
     for k, v in dict(email_mode="smtp", smtp_host="smtp.test", smtp_from="us@example.com", daily_send_limit=1).items():
         monkeypatch.setattr(s, k, v)
 
-    def boom(*a, **k):
-        raise smtplib.SMTPConnectError(421, "down")
-    monkeypatch.setattr(smtplib, "SMTP", boom)
+    class Refuses:
+        def __init__(self, *a, **k): ...
+        starttls = close = lambda self: None
+        mail = rcpt = lambda self, who: (550, b"no such mailbox")
+    monkeypatch.setattr(smtplib, "SMTP", Refuses)
     api = login()
     d = api.post("/api/drafts", json={"creator_id": qualified.id}).json()["id"]
     api.post(f"/api/drafts/{d}/approve")
-    assert api.post(f"/api/drafts/{d}/send").status_code == 409
+    assert "confirmed the address" in api.post(f"/api/drafts/{d}/send").json()["detail"]
+    qualified.contact_status = "verified"
+    db.commit()
+    assert api.post(f"/api/drafts/{d}/send").json()["status"] == "failed"
     db.expire_all()
     assert db.get(m.Creator, qualified.id).stage == "approved" and db.get(m.OutreachDraft, d).status == "failed"
-    monkeypatch.setattr(outreach, "_smtp", lambda *a: sent.append(a[0]))
+    monkeypatch.setitem(post.hand_over.__globals__, "_smtp", lambda *a: sent.append(a[0]))
     send_one(api, qualified)
     assert sent == ["elise@example.com"] and not db.scalar(select(m.OutreachEvent.simulated).where(m.OutreachEvent.event == "sent"))
     f = api.post("/api/drafts", json={"creator_id": qualified.id, "kind": "followup"}).json()["id"]

@@ -12,6 +12,7 @@ from .discovery.http import SourceError
 from .guard import Bulkhead, Guard, setup_logs
 from .pipeline import TransitionError
 from .routers import ask, auth, campaigns, community, creators, operations, outreach
+from .services.creators import BadAddress
 from .services.jobs import AfterResponse, keep_sweeping
 from .services.outreach import OutreachError
 
@@ -43,6 +44,7 @@ async def conflict(_: Request, e: Exception):
     return JSONResponse({"detail": str(e)}, 409)
 
 
+@app.exception_handler(BadAddress)
 @app.exception_handler(SourceError)
 async def bad_source(_: Request, e: Exception):
     return JSONResponse({"detail": str(e)}, 422)

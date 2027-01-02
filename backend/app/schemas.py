@@ -72,6 +72,15 @@ class CreatorPatch(BaseModel):
         return v
 
 
+class ContactIn(BaseModel):
+    status: Literal["verified", "invalid"]
+    source_url: str | None = Field(default=None, min_length=3, max_length=700, description="Where the address was confirmed")
+
+
+class SettleIn(BaseModel):
+    arrived: bool
+
+
 class Ids(BaseModel):
     creator_ids: list[int] = Field(min_length=1, max_length=500)
 

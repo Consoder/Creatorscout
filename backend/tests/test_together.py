@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app import models as m, security, workspace
 from app.config import get_settings
 from app.db import SessionLocal
-from app.services import jobs, outreach
+from app.services import jobs, outreach, post
 
 
 def together(n, fn):
@@ -64,10 +64,10 @@ def test_the_daily_limit_holds_when_everyone_sends_at_once(db, monkeypatch):
     s, out = get_settings(), []
     monkeypatch.setattr(s, "email_mode", "smtp")
     monkeypatch.setattr(s, "daily_send_limit", 3)
-    monkeypatch.setattr(outreach, "_smtp", lambda *a: out.append(a))
+    monkeypatch.setattr(post, "hand_over", lambda *a: out.append(a))
     ids = []
     for i in range(8):
-        c = m.Creator(name=f"Writer {i}", name_key=f"writer {i}", first_source="csv", contact_email=f"w{i}@example.com", stage="approved")
+        c = m.Creator(name=f"Writer {i}", name_key=f"writer {i}", first_source="csv", contact_email=f"w{i}@example.com", contact_status="verified", stage="approved")
         db.add(c)
         db.flush()
         ids.append(approved(db, c).id)

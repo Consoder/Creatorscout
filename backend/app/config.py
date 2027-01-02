@@ -44,13 +44,15 @@ class Settings(BaseSettings):
     llm_input_cost_per_mtok: float = 0.0
     llm_output_cost_per_mtok: float = 0.0
 
-    # Outreach. "simulated" never contacts anyone.
+    # Outreach. "simulated" never contacts anyone. "smtp" works with any mail server. "resend" also prevents doubles and reports deliveries.
     email_mode: str = "simulated"
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
-    smtp_from: str = ""
+    smtp_from: str = ""  # the sender, for resend too
+    resend_api_key: str = ""
+    resend_webhook_secret: str = ""
     daily_send_limit: int = 20
     followup_days: int = 7
     max_followups: int = 2

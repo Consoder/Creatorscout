@@ -8,7 +8,7 @@ from ..models import (AuditLog, Campaign, CampaignCreator, CommunityMembership, 
                       PipelineEvent, Task, User)
 from ..normalise import COUNTRIES, LANGUAGES, name_key
 from ..pipeline import STAGES, allowed_manual, move
-from ..schemas import CreatorPatch, Ids, StageIn
+from ..schemas import ContactIn, CreatorPatch, Ids, StageIn
 from ..security import ROLES, Manager, Member, Viewer, audit, rate_limit
 from ..services import analytics, creators as svc, jobs, outreach
 from ..services.notify import close_tasks
@@ -61,6 +61,7 @@ def show(cid: int, user: User = Viewer, db: Session = Depends(get_db)):
     data = row(c, "name_key", "import_key")
     if not can_see:
         data["contact_email"] = "Hidden for your role" if c.contact_email else None
+        data["contact_source"] = None
         sources = [s for s in sources if s["field"] != "contact_email"]
     names = dict(db.execute(select(User.id, User.name)).all())
     line = [{"at": e.created_at, "type": "stage", "text": f"{e.from_stage or 'new'} to {e.to_stage}", "detail": e.reason, "actor": names.get(e.actor_id), "simulated": e.simulated}
@@ -86,12 +87,31 @@ def verify(cid: int, body: CreatorPatch, user: User = Member, db: Session = Depe
         for x in (v if isinstance(v, list) else [v]):
             text = COUNTRIES[x][0] if f == "country" else LANGUAGES[x][0] if f == "languages" else str(x).replace("_", " ") if f == "genres" else x
             db.add(CreatorSource(creator_id=cid, source="manual", url=body.source_url, field={"languages": "language", "genres": "genre"}.get(f, f), value=text))
+    if body.contact_email:
+        svc.verify_contact(c, body.source_url)
     if body.verified:
         c.verification = "verified"
         close_tasks(db, creator_id=cid, kind="verify")
     db.flush()
     svc.rescore(db, c)
     audit(db, user, "creator.verify", "creator", cid, fields=list(changes), source=body.source_url)
+    db.commit()
+    return show(cid, user, db)
+
+
+@router.post("/creators/{cid}/contact")
+def contact(cid: int, body: ContactIn, user: User = Member, db: Session = Depends(get_db)):
+    """A person checked the address. Real letters only go to addresses confirmed here."""
+    c = get_or_404(db, Creator, cid, "Creator")
+    if not c.contact_email or c.suppressed:
+        raise HTTPException(409, "There is no address to check")
+    if body.status == "verified":
+        if not body.source_url:
+            raise HTTPException(422, "Say where you confirmed the address")
+        svc.verify_contact(c, body.source_url)
+    else:
+        outreach._bad_address(db, c, "invalid")
+    audit(db, user, "creator.contact", "creator", cid, status=c.contact_status, source=body.source_url)
     db.commit()
     return show(cid, user, db)
 

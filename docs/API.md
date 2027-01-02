@@ -25,6 +25,7 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | GET | `/creators` | viewer |  |
 | GET | `/creators/{cid}` | viewer |  |
 | PATCH | `/creators/{cid}` | member | Corrections by a person, always with the source they checked. |
+| POST | `/creators/{cid}/contact` | member | A person checked the address. Real letters only go to addresses confirmed here. |
 | POST | `/creators/{cid}/stage` | member |  |
 | POST | `/creators/{cid}/suppress` | member |  |
 | POST | `/creators/enrich` | member |  |
@@ -62,6 +63,8 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | POST | `/drafts/{did}/approve` | manager |  |
 | POST | `/drafts/{did}/reject` | manager |  |
 | POST | `/drafts/{did}/send` | manager |  |
+| POST | `/drafts/{did}/settle` | manager | For a letter that may or may not have gone out: a person looked, and says which. |
+| POST | `/mail/reports` | anyone | Delivery reports from the mail service, proved by their signature. |
 | POST | `/conversations/messages/{mid}/translate` | member |  |
 | POST | `/drafts/{did}/translate` | member | English for a letter that has none, or whose English is from before the last edit. |
 | GET | `/conversations` | viewer | The newest message of each conversation, newest first. |
