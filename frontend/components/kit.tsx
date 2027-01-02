@@ -27,6 +27,7 @@ export function Load<T>({ data, error, retry, children }: { data: T | undefined;
   if (error) return <Banner status="error" title="This page could not load" description={error.message} endContent={retry && <Button label="Try again" size="sm" onClick={() => retry()} />} />;
   return <VStack gap={3}><div role="status" aria-label="Loading">{[72, 240, 160].map((h, i) => <div key={h} style={{ marginBottom: 12 }}><Skeleton height={h} index={i} /></div>)}</div></VStack>;
 }
+export const More = ({ more, left }: { more?: () => void; left: number }) => more ? <HStack justify="center"><Button label={`Show more (${left} left)`} onClick={more} /></HStack> : left > 0 ? <Text type="supporting">{left} more are not shown. Use the filters to find them.</Text> : null;
 export const Simulated = () => <span className="sim" title="Demo activity. This did not really happen."><span>Simulated</span></span>;
 export const Fictional = () => <span className="sim" title="Made up for the demo. Not a real person."><span>Fictional</span></span>;
 /** The one translate button, the same on every letter and message. English shows first; this brings back the writer's own words. */

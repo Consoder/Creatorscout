@@ -1,10 +1,10 @@
 "use client";
 import { useToast } from "@astryxdesign/core/Toast";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import useSWR, { type SWRConfiguration } from "swr";
 import type { Meta, Role, User } from "./types";
 
-export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
+export class ApiError extends Error { constructor(message: string, public status: number, public data?: Record<string, unknown>) { super(message); } }
 
 function message(detail: unknown, status: number) {
   if (typeof detail === "string") return detail;
@@ -24,18 +24,32 @@ export async function api<T = unknown>(path: string, method = "GET", body?: unkn
   const data = r.status === 204 ? null : await r.json().catch(() => null);
   if (!r.ok) {
     if (r.status === 401 && path !== "/auth/login") window.location.href = "/login";
-    throw new ApiError(message(data?.detail, r.status), r.status);
+    throw new ApiError(message(data?.detail, r.status), r.status, data ?? undefined);
   }
   return data as T;
 }
 
 export const useApi = <T,>(path: string | null, opts?: SWRConfiguration) => useSWR<T, ApiError>(path, (p: string) => api<T>(p), { keepPreviousData: true, errorRetryCount: 2, errorRetryInterval: 1500, shouldRetryOnError: (e: ApiError) => e.status >= 500, ...opts });
+/** The server never sends more rows than this at once. */
+const MOST = 500;
+/** A list that grows by a page each time someone asks for more. The server says how long the whole list is. */
+export function useList<T>(path: string, size: number, opts?: SWRConfiguration) {
+  const [pages, setPages] = useState({ path, n: 1 }), n = pages.path === path ? pages.n : 1, limit = Math.min(size * n, MOST);
+  const r = useSWR<{ rows: T; total: number }, ApiError>(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}`, async (p: string) => {
+    const a = await fetch(`/api${p}`);
+    if (a.status === 401) window.location.href = "/login";
+    const rows = await a.json().catch(() => null);
+    if (!a.ok) throw new ApiError(message(rows?.detail, a.status), a.status);
+    return { rows, total: Number(a.headers.get("x-total-count")) };
+  }, { keepPreviousData: true, errorRetryCount: 2, ...opts });
+  return { ...r, rows: r.data?.rows, total: r.data?.total ?? 0, more: (r.data?.total ?? 0) > limit && limit < MOST ? () => setPages({ path, n: n + 1 }) : undefined, left: (r.data?.total ?? 0) - limit };
+}
 export const useMeta = () => useApi<Meta>("/meta", { revalidateOnFocus: false }).data;
 
 const ORDER: Role[] = ["viewer", "member", "manager", "admin"];
 export function useMe() {
-  const { data, error } = useApi<User>("/auth/me");
-  return { me: data, error, can: (r: Role) => !!data && ORDER.indexOf(data.role) >= ORDER.indexOf(r) };
+  const { data, error, mutate } = useApi<User>("/auth/me");
+  return { me: data, error, refresh: mutate, can: (r: Role) => !!data && ORDER.indexOf(data.role) >= ORDER.indexOf(r) };
 }
 
 /** Runs an action and says what happened. Resolves to undefined on failure. */

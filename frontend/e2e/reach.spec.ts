@@ -40,7 +40,7 @@ test("the menu shows Home and four jobs until More is opened", async ({ page }) 
   await expect(page).toHaveURL(/pipeline/);
 });
 test("a cover that will not load becomes a plain binding", async ({ page }) => {
-  await page.route("https://covers.openlibrary.org/**", (r) => r.abort());
+  await page.route("**/_next/image**", (r) => r.abort());
   await page.goto("/choose");
   await expect(page.locator(".writer .cover")).toBeVisible(); await expect(page.locator(".writer img")).toHaveCount(0);
 });

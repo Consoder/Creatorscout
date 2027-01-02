@@ -9,8 +9,8 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useState } from "react";
 import { Empty } from "@/components/empty";
-import { CreatorLink, Load, Modal, Page, Panel, Simulated, Stage } from "@/components/kit";
-import { api, useAct, useApi, useMe } from "@/lib/api";
+import { CreatorLink, Load, Modal, More, Page, Panel, Simulated, Stage } from "@/components/kit";
+import { api, useAct, useApi, useList, useMe } from "@/lib/api";
 import { ago, decided, CATEGORY, words } from "@/lib/format";
 import type { Brief, CommunityMessage } from "@/lib/types";
 
@@ -33,10 +33,10 @@ function Item({ m, refresh }: { m: CommunityMessage; refresh: () => unknown }) {
 }
 export default function Community() {
   const [tab, setTab] = useState("open"), [add, setAdd] = useState(false), { can } = useMe();
-  const { data, error, mutate } = useApi<CommunityMessage[]>(tab === "people" ? null : `/community/messages?status=${tab}`, { keepPreviousData: false, refreshInterval: 15000 });
+  const { rows: data, more, left, error, mutate } = useList<CommunityMessage[]>(`/community/messages?status=${tab === "people" ? "open" : tab}`, 50, { keepPreviousData: false, refreshInterval: 15000 });
   const people = useApi<{ id: number; name: string; stage: string; last_message_at: string | null; messages: number }[]>("/community/engagement");
   return <Page title="Community" lead="Questions from authors in communities we are authorised to read. CreatorScout never posts on its own." actions={can("member") && <Button label="Add a message" onClick={() => setAdd(true)} />}>{add && <Import onClose={() => setAdd(false)} done={mutate} />}
     <TabList value={tab} onChange={setTab} hasDivider><Tab value="open" label="Unanswered" /><Tab value="answered" label="Answered" /><Tab value="resolved" label="Resolved" /><Tab value="people" label="Onboarded creators" /></TabList>
     {tab === "people" ? <Load data={people.data} error={people.error}>{(rows) => <Panel side="Quietest first">{rows.length ? <ul className="rows">{rows.map((p) => <li key={p.id}><HStack justify="between" align="center"><HStack gap={2} align="center"><CreatorLink c={p} /><Stage s={p.stage} /></HStack><Text color="secondary">{p.messages ? `${p.messages} messages, last ${ago(p.last_message_at!)}` : "No messages yet"}</Text></HStack></li>)}</ul> : <EmptyState title="Nobody is onboarding yet" />}</Panel>}</Load>
-      : <Load data={data} error={error} retry={mutate}>{(rows) => rows.length ? <VStack gap={3}>{rows.map((m) => <Item key={`${m.id}-${m.status}`} m={m} refresh={mutate} />)}</VStack> : <Panel><Empty art="settle" title={tab === "open" ? "Every question is answered" : "Nothing here yet"} /></Panel>}</Load>}</Page>;
+      : <Load data={data} error={error} retry={mutate}>{(rows) => rows.length ? <VStack gap={3}>{rows.map((m) => <Item key={`${m.id}-${m.status}`} m={m} refresh={mutate} />)}<More more={more} left={left} /></VStack> : <Panel><Empty art="settle" title={tab === "open" ? "Every question is answered" : "Nothing here yet"} /></Panel>}</Load>}</Page>;
 }

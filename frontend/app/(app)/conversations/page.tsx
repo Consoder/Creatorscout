@@ -9,8 +9,8 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Empty } from "@/components/empty";
-import { Load, Page, Panel, Simulated, Stage, Translate } from "@/components/kit";
-import { api, useAct, useApi, useMe } from "@/lib/api";
+import { Load, More, Page, Panel, Simulated, Stage, Translate } from "@/components/kit";
+import { api, useAct, useApi, useList, useMe } from "@/lib/api";
 import { ago, decided, CATEGORY, REPLY_CATEGORIES } from "@/lib/format";
 import type { Brief, Draft, Message } from "@/lib/types";
 
@@ -32,7 +32,7 @@ function Thread({ id, refresh }: { id: number; refresh: () => unknown }) {
     {can("member") && !c.suppressed && <Panel title="Record a reply"><TextArea label="What they wrote" width="100%" rows={2} value={body} onChange={setBody} /><CheckboxInput label="This is a simulated reply for the demo" value={sim} onChange={setSim} /><HStack justify="end"><Button variant="primary" label="Record reply" isDisabled={!body.trim()} clickAction={async () => { const r = await act(() => api<Message>("/conversations/reply", "POST", { creator_id: c.id, body, simulated: sim }), (m) => `Recorded as ${CATEGORY[m.category ?? "unclear"].toLowerCase()}`); if (r) { setBody(""); await all(); } }} /></HStack></Panel>}</VStack>}</Load>;
 }
 function View() {
-  const params = useSearchParams(), { data, error, mutate } = useApi<{ creator: Brief; last: Message }[]>("/conversations"), [picked, setPicked] = useState(Number(params.get("creator")) || 0);
-  return <Page title="Conversations" lead="An interested reply is only interest. Nothing here counts as agreement to terms."><Load data={data} error={error} retry={mutate}>{(rows) => { const id = picked || rows[0]?.creator.id; return id ? <div className="list-detail"><Panel side={`${rows.length} threads`}><div className="picks">{rows.map(({ creator: c, last }) => <button key={c.id} className="pick" aria-current={c.id === id} onClick={() => setPicked(c.id)}><HStack justify="between" gap={2}><Text weight="semibold">{c.name}</Text><Text type="supporting" textWrap="nowrap">{ago(last.created_at)}</Text></HStack><Text type="supporting" display="block" maxLines={1}>{last.direction === "in" ? CATEGORY[last.category ?? ""] : "Waiting for a reply"}</Text></button>)}</div></Panel><Thread key={id} id={id} refresh={mutate} /></div> : <Panel><Empty art="plug" title="No conversations yet" description="Threads appear once an approved message is sent." /></Panel>; }}</Load></Page>;
+  const params = useSearchParams(), { rows: data, total, more, left, error, mutate } = useList<{ creator: Brief; last: Message }[]>("/conversations", 100), [picked, setPicked] = useState(Number(params.get("creator")) || 0);
+  return <Page title="Conversations" lead="An interested reply is only interest. Nothing here counts as agreement to terms."><Load data={data} error={error} retry={mutate}>{(rows) => { const id = picked || rows[0]?.creator.id; return id ? <div className="list-detail"><Panel side={`${total} threads`}><div className="picks">{rows.map(({ creator: c, last }) => <button key={c.id} className="pick" aria-current={c.id === id} onClick={() => setPicked(c.id)}><HStack justify="between" gap={2}><Text weight="semibold">{c.name}</Text><Text type="supporting" textWrap="nowrap">{ago(last.created_at)}</Text></HStack><Text type="supporting" display="block" maxLines={1}>{last.direction === "in" ? CATEGORY[last.category ?? ""] : "Waiting for a reply"}</Text></button>)}<More more={more} left={left} /></div></Panel><Thread key={id} id={id} refresh={mutate} /></div> : <Panel><Empty art="plug" title="No conversations yet" description="Threads appear once an approved message is sent." /></Panel>; }}</Load></Page>;
 }
 export default function Conversations() { return <Suspense><View /></Suspense>; }

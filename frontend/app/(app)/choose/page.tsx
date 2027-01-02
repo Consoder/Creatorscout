@@ -18,6 +18,8 @@ function One() {
       <ul>{c.genres.length > 0 && <li>Writes {stories(c)}</li>}{c.country && <li>From {meta?.countries[c.country] ?? c.country}</li>}{c.cover && <li>Wrote <cite>{c.cover.title}</cite></li>}</ul>
       <p className="match" data-match={c.priority}>{MATCH[c.priority ?? ""] ?? "New"}</p><Link href={`/creators/${c.id}`}>More about them</Link></div>
       <footer><span>{i + 1} of {items.length}</span><button type="button" className={can("member") ? "big soft" : "big"} onClick={next}>{can("member") ? "Skip" : "Next writer"}</button>
-        {can("member") && <button type="button" className="big" onClick={async () => { if (await act(() => api(`/creators/${c.id}/stage`, "POST", { stage: "qualified" }), `Yes to ${c.name}. Their letter is being written`)) await mutate(); }}>Yes, I like them</button>}</footer></section>; }}</Load></JobPage>;
+        {can("member") && <button type="button" className="big" onClick={() => { const gone = (d?: { total: number; items: Brief[] }) => ({ total: (d?.total ?? 1) - 1, items: d?.items.filter((x) => x.id !== c.id) ?? [] });
+          // The next writer shows at once. If the server says no, this one comes back.
+          void act(() => mutate(async (d) => { await api(`/creators/${c.id}/stage`, "POST", { stage: "qualified" }); return gone(d); }, { optimisticData: gone, rollbackOnError: true }), `Yes to ${c.name}. Their letter is being written`); }}>Yes, I like them</button>}</footer></section>; }}</Load></JobPage>;
 }
 export default function Choose() { return <Suspense><One /></Suspense>; }

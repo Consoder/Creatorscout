@@ -11,8 +11,10 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { Load, Modal, Page, Panel } from "@/components/kit";
-import { api, useAct, useApi, useMe } from "@/lib/api";
+import { Load, Modal, More, Page, Panel } from "@/components/kit";
+import { Account } from "@/components/account";
+import { Evidence, Health } from "@/components/health";
+import { api, useAct, useApi, useList, useMe } from "@/lib/api";
 import { ago, words } from "@/lib/format";
 import type { Role, User } from "@/lib/types";
 
@@ -28,7 +30,7 @@ function Scoring() {
   return <Load data={data} error={error} retry={mutate}>{(d) => <div className="split"><Panel title="Score weights" side={`Active: ${d.active.version}`}>{Object.keys(LABEL).map((k) => <NumberInput key={k} label={LABEL[k]} width="100%" min={0} max={100} isIntegerOnly isReadOnly={ro} value={w[k] ?? 0} onChange={(v) => setW({ ...w, [k]: v })} />)}
     <HStack gap={3}><NumberInput label="High priority from" width="100%" min={1} max={100} isReadOnly={ro} value={t.high} onChange={(high) => setT({ ...t, high })} /><NumberInput label="Medium priority from" width="100%" min={0} max={99} isReadOnly={ro} value={t.medium} onChange={(medium) => setT({ ...t, medium })} /></HStack>
     {ro ? <Text type="supporting">Only an admin can change scoring.</Text> : <HStack justify="between" align="center"><Text weight="semibold">{sum === 100 ? "Weights add up to 100" : `Weights add up to ${sum}. They need to reach 100`}</Text><Button variant="primary" label="Save and rescore" isDisabled={sum !== 100} clickAction={async () => { await act(() => api<{ version: string; rescored: number }>("/scoring", "PUT", { weights: w, ...t }), (r) => `Saved as ${r.version}. ${r.rescored} creators rescored`); await mutate(); }} /></HStack>}</Panel>
-    <Panel title="Versions"><Text>Each score keeps the version it was made with, so past decisions can be explained.</Text><ul className="rows">{d.history.map((h) => <li key={h.version}><Text weight="semibold">{h.version}</Text> <Text color="secondary">{ago(h.created_at)}: {Object.values(h.weights).join(", ")}</Text></li>)}</ul></Panel></div>}</Load>;
+    <VStack gap={4}><Evidence onUse={(x) => setW(x)} canUse={!ro} /><Panel title="Versions"><Text>Each score keeps the version it was made with, so past decisions can be explained.</Text><ul className="rows">{d.history.map((h) => <li key={h.version}><Text weight="semibold">{h.version}</Text> <Text color="secondary">{ago(h.created_at)}: {Object.values(h.weights).join(", ")}</Text></li>)}</ul></Panel></VStack></div>}</Load>;
 }
 function People() {
   const { data, error, mutate } = useApi<User[]>("/users"), act = useAct(), { me, can } = useMe(), [open, setOpen] = useState(false), blank = { name: "", email: "", password: "", role: "member" }, [f, setF] = useState(blank);
@@ -39,17 +41,18 @@ function People() {
 function Integrations() {
   const { data, error } = useApi<{ name: string; ready: boolean; detail: string }[]>("/integrations"), act = useAct(), { can } = useMe();
   return <VStack gap={4}><Load data={data} error={error}>{(rows) => <Panel title="Integrations" side="Set on the server, never in the browser"><ul className="rows">{rows.map((r) => <li key={r.name}><HStack justify="between" gap={4}><HStack gap={2} align="center"><StatusDot variant={r.ready ? "success" : "neutral"} label={r.ready ? "Connected" : "Not connected"} /><Text weight="medium" textWrap="nowrap">{r.name}</Text></HStack><Text color="secondary">{r.detail}</Text></HStack></li>)}</ul></Panel>}</Load>
-    {can("manager") && <Panel title="Daily automations"><Text>Queues follow-ups, flags unanswered questions, deletes old contact details and writes the daily report. Celery runs this every morning.</Text><HStack><Button label="Run now" clickAction={async () => { await act(() => api("/automation/run", "POST"), "Automations started"); }} /></HStack></Panel>}</VStack>;
+    {can("manager") && <Panel title="Daily automations"><Text>Queues follow-ups, flags unanswered questions, deletes old contact details and writes the daily report. It can also run every morning by itself.</Text><HStack><Button label="Run now" clickAction={async () => { await act(() => api("/automation/run", "POST"), "Automations started"); }} /></HStack></Panel>}
+    {can("manager") && <Health admin={can("admin")} />}</VStack>;
 }
 type Log = { id: number; actor: string | null; action: string; entity: string; entity_id: number | null; detail: Record<string, unknown>; created_at: string };
 function Audit() {
-  const { data, error } = useApi<Log[]>("/audit");
-  return <Load data={data} error={error}>{(rows) => <Panel title="Audit log" side="Latest 100"><Table data={rows} idKey="id" density="compact" columns={[{ key: "created_at", header: "When", renderCell: (r: Log) => ago(r.created_at) }, { key: "actor", header: "Who", renderCell: (r: Log) => r.actor ?? "System" }, { key: "action", header: "What", renderCell: (r: Log) => words(r.action) }, { key: "entity", header: "Record", renderCell: (r: Log) => `${words(r.entity)} ${r.entity_id ?? ""}` }, { key: "detail", header: "Detail", width: wide(3, 240), renderCell: (r: Log) => Object.entries(r.detail).map(([k, v]) => `${words(k)}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ") }]} /></Panel>}</Load>;
+  const { rows: log, total, error, more, left } = useList<Log[]>("/audit", 100);
+  return <Load data={log} error={error}>{(rows) => <Panel title="Audit log" side={`${total} entries`}><Table data={rows} idKey="id" density="compact" columns={[{ key: "created_at", header: "When", renderCell: (r: Log) => ago(r.created_at) }, { key: "actor", header: "Who", renderCell: (r: Log) => r.actor ?? "System" }, { key: "action", header: "What", renderCell: (r: Log) => words(r.action) }, { key: "entity", header: "Record", renderCell: (r: Log) => `${words(r.entity)} ${r.entity_id ?? ""}` }, { key: "detail", header: "Detail", width: wide(3, 240), renderCell: (r: Log) => Object.entries(r.detail).map(([k, v]) => `${words(k)}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ") }]} /><More more={more} left={left} /></Panel>}</Load>;
 }
-const TABS = ["scoring", "people", "integrations", "audit"];
+const TABS = ["account", "scoring", "people", "integrations", "audit"];
 function Tabs() {
-  const asked = useSearchParams().get("tab") ?? "", [tab, setTab] = useState(TABS.includes(asked) ? asked : "scoring"), { can } = useMe();
-  return <Page title="Settings"><TabList value={tab} onChange={setTab} hasDivider><Tab value="scoring" label="Scoring" /><Tab value="people" label="People" /><Tab value="integrations" label="Integrations" /><Tab value="audit" label="Audit log" /></TabList>
-    {tab === "scoring" ? <Scoring /> : tab === "people" ? <People /> : tab === "integrations" ? <Integrations /> : can("manager") ? <Audit /> : <Banner status="info" title="Only managers and admins can read the audit log" />}</Page>;
+  const asked = useSearchParams().get("tab") ?? "", [tab, setTab] = useState(TABS.includes(asked) ? asked : "account"), { can } = useMe();
+  return <Page title="Settings"><TabList value={tab} onChange={setTab} hasDivider><Tab value="account" label="My account" /><Tab value="scoring" label="Scoring" /><Tab value="people" label="People" /><Tab value="integrations" label="Integrations" /><Tab value="audit" label="Audit log" /></TabList>
+    {tab === "account" ? <Account /> : tab === "scoring" ? <Scoring /> : tab === "people" ? <People /> : tab === "integrations" ? <Integrations /> : can("manager") ? <Audit /> : <Banner status="info" title="Only managers and admins can read the audit log" />}</Page>;
 }
 export default function SettingsPage() { return <Suspense><Tabs /></Suspense>; }

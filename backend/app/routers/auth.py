@@ -221,9 +221,9 @@ def reset(request: Request, response: Response, user: User = Viewer, db: Session
 
 
 @router.get("/auth/me")
-def me(user: User = Viewer, db: Session = Depends(get_db)):
+def me(request: Request, user: User = Viewer, db: Session = Depends(get_db)):
     org = db.get(Organization, user.organization_id)
-    return {**public(user), "workspace": {"name": org.name, "kind": org.kind}}
+    return {**public(user), "demo": request.state.session.demo, "workspace": {"name": org.name, "kind": org.kind}}
 
 
 @router.get("/users")

@@ -123,6 +123,7 @@ test("a newcomer sees four jobs, and help shows each one", async ({ page }) => {
 test.describe("the tour", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   for (const [name, width, height] of [["laptop", 1366, 768], ["phone", 390, 844]] as const) test(`plays by itself on a first visit on a ${name}, changes nothing, and never comes back`, async ({ page }) => {
+    test.slow(); // the tour itself takes most of a minute
     await page.setViewportSize({ width, height });
     const sent: string[] = [];
     await page.goto("/login");
@@ -187,6 +188,7 @@ for (const [name, width, height] of [["laptop", 1366, 768], ["phone", 390, 844]]
 });
 
 test("any visitor can enter as any role and sees what it may do", async ({ page }) => {
+  test.slow(); // four roles, and a private copy of the demo
   await page.setViewportSize({ width: 1366, height: 768 });
   for (const [n, name] of ["Guest", "Member", "Manager", "Admin"].entries()) {
     await page.goto("/login");

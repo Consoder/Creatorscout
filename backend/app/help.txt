@@ -159,8 +159,8 @@ hi: Upar Sign in dabao. Role chuno, ya "I have my own account" kholkar apna emai
 k: login; how login; not login; login page; login email; where login; login problem; login not work; enter email; login email password; how enter; login kartik; login how; how get in
 q: how do i sign in | how to log in | login kaise kare | where do i enter my email and password | sign in with my own account | sign in kaha hai | i cannot log in | login nahi ho raha | how can i log in | where is the login page | login kaise karte hai | how to sign in with my email | sign in page kaha hai | i can not sign in | login nahi hota | how do i enter | i have an account how do i enter | where do i type my password | login ka button kaha hai | sign in is not working | how do i get into my account | sign in karne ka tarika | where is the sign in button
 # forgot
-en: There is no reset button yet. Just enter with a role instead, no password needed.
-hi: Abhi reset button nahi hai. Aap role wale button se aa jao, password nahi chahiye.
+en: Press I forgot my password under Sign in. We send you a link. No email? Ask your admin, or just enter with a role.
+hi: Sign in ke neeche I forgot my password dabao. Email par link aayega. Na aaye to admin se poocho, ya role wale button se aa jao.
 k: password; forgot password; password reset; password change; password not; lost password; password remember; password recover; not remember password; password new; password wrong
 q: i forgot my password | reset password | password bhul gaya | change my password | password reset kaise kare | my password does not work | forgot password | i lost my password | how can i reset my password | password yaad nahi hai | mera password bhul gaya | i do not remember my password | how to recover my password | i can not remember my password | password kaise reset karu | need a new password | password bhool gaya kya karu | how can i get a new password
 # signout
@@ -409,7 +409,7 @@ hi: Charts jo ginte hain: kitne writer mile, letters gaye, jawab aaye, aur kaun 
 k: analytics; chart; graph; statistic; report; see number; result; stats; see result; number see; performance; success; see report; insight; how well do; download report; report download
 q: what is analytics | charts kaha hai | see the results | analytics kya hai | how do i see reports | how well are we doing | download a report | statistics page | what is the analytics page | where are the charts | where can i see numbers | analytics me kya dikhta hai | how do i see the results | is there a report | can i see some charts | how many letters got a reply | report kaha dekhu | i want to see numbers and graphs | how do i know if this is going well | kitne letter gaye kaise dekhu
 # settings
-en: Scoring, people, connections and a history of changes. Most of it is for an Admin.
+en: Your account, scoring, people, connections and a history of changes. Most of it is for an Admin.
 hi: Scoring, team ke log, connections aur badlav ki history. Zyada hissa Admin ke liye hai.
 k: setting; what setting; where setting; integration; history change; audit; log; setting page; connection; option
 q: what is in settings | settings kya hai | settings page | where do i change settings | history of changes | settings me kya kya hai | what can i do in settings | where is settings | settings me kya hota hai | what is the settings page for | open settings | what can i change in settings | settings kaun badal sakta hai | where is the history of changes | what do i find inside settings | settings kis kaam aati hai
