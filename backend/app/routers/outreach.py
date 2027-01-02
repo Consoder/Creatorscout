@@ -10,7 +10,7 @@ from ..db import get_db
 from ..llm import tasks as ai
 from ..models import Conversation, Creator, CreatorWork, Delivery, OutreachDraft, User, now
 from ..schemas import CategoryIn, DraftIn, DraftPatch, Note, ReplyIn, SettleIn
-from ..security import Manager, Member, Viewer, audit, rate_limit
+from ..security import Manager, Member, Viewer, audit, person_limit, rate_limit
 from ..services import outreach as svc, post
 from .common import creator_brief, get_or_404, row
 
@@ -47,7 +47,7 @@ def index(status: str | None = None, user: User = Viewer, db: Session = Depends(
     return [view(db, d, titles[d.creator_id], tries) for d in drafts]
 
 
-@router.post("/drafts", status_code=201)
+@router.post("/drafts", status_code=201, dependencies=[person_limit("draft", 20, 60)])
 def create(body: DraftIn, user: User = Member, db: Session = Depends(get_db)):
     c = get_or_404(db, Creator, body.creator_id, "Creator")
     d = svc.generate(db, c, language=body.language, kind=body.kind, variant=body.variant)
@@ -91,7 +91,7 @@ def reject(did: int, body: Note, user: User = Manager, db: Session = Depends(get
     return view(db, d)
 
 
-@router.post("/drafts/{did}/send")
+@router.post("/drafts/{did}/send", dependencies=[person_limit("send", 30, 60)])
 def send(did: int, user: User = Manager, db: Session = Depends(get_db)):
     d = get_or_404(db, OutreachDraft, did, "Draft")
     audit(db, user, "draft.send", "draft", did, mode=get_settings().email_mode)
@@ -150,7 +150,7 @@ def to_english(db: Session, *texts: str) -> list[str]:
     return out
 
 
-@router.post("/conversations/messages/{mid}/translate", dependencies=[rate_limit("translate", 20, 60)])
+@router.post("/conversations/messages/{mid}/translate", dependencies=[person_limit("translate", 20, 60)])
 def translate_message(mid: int, user: User = Member, db: Session = Depends(get_db)):
     m = get_or_404(db, Conversation, mid, "Message")
     if not m.english:
@@ -159,7 +159,7 @@ def translate_message(mid: int, user: User = Member, db: Session = Depends(get_d
     return row(m)
 
 
-@router.post("/drafts/{did}/translate", dependencies=[rate_limit("translate", 20, 60)])
+@router.post("/drafts/{did}/translate", dependencies=[person_limit("translate", 20, 60)])
 def translate_draft(did: int, user: User = Member, db: Session = Depends(get_db)):
     """English for a letter that has none, or whose English is from before the last edit."""
     d = get_or_404(db, OutreachDraft, did, "Draft")
@@ -189,7 +189,7 @@ def thread(cid: int, user: User = Viewer, db: Session = Depends(get_db)):
         select(Conversation, OutreachDraft).outerjoin(OutreachDraft, OutreachDraft.id == Conversation.draft_id).where(Conversation.creator_id == cid).order_by(Conversation.created_at, Conversation.id))]}
 
 
-@router.post("/conversations/reply", status_code=201)
+@router.post("/conversations/reply", status_code=201, dependencies=[person_limit("reply", 30, 60)])
 def reply(body: ReplyIn, user: User = Member, db: Session = Depends(get_db)):
     c = get_or_404(db, Creator, body.creator_id, "Creator")
     m = svc.record_reply(db, c, body.body, subject=body.subject, simulated=body.simulated, actor_id=user.id)

@@ -46,6 +46,30 @@ class User(TS, Tenant, Base):
     role: Mapped[str] = mapped_column(String(20), default="member")  # admin | manager | member | viewer
     password_hash: Mapped[str] = mapped_column(String(255))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    mfa_on: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_secret: Mapped[str | None] = mapped_column(String(200))  # encrypted with a key made from SECRET_KEY
+    mfa_step: Mapped[int] = mapped_column(Integer, default=0)  # the newest code used, so none works twice
+    mfa_spare: Mapped[list | None] = mapped_column(JSON)  # fingerprints of the spare codes
+
+
+class SignedIn(TS, Tenant, Base):
+    """One browser that is signed in. Deleting the row signs it out at once."""
+    __tablename__ = "sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = fk("users.id")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    device: Mapped[str] = mapped_column(String(60))
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class PasswordReset(TS, Tenant, Base):
+    __tablename__ = "password_resets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = fk("users.id")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Campaign(TS, Tenant, Base):
@@ -398,5 +422,5 @@ class RateHit(Base):
     """How often one visitor did one thing in one time slot. The visitor is stored only as a keyed hash."""
     __tablename__ = "rate_hits"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
-    slot: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    slot: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)  # when the slot began, in seconds, so slots of any length compare
     count: Mapped[int] = mapped_column(Integer)

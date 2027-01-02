@@ -9,7 +9,7 @@ from ..models import AuditLog, Creator, Notification, PipelineEvent, Report, Sco
 from ..normalise import COUNTRIES, GENRES, LANGUAGES
 from ..pipeline import STAGES
 from ..schemas import ScoringIn, TaskIn, TaskPatch
-from ..security import Admin, Manager, Member, Viewer, audit
+from ..security import Admin, Manager, Member, Viewer, audit, person_limit
 from ..services import analytics, creators as csvc, jobs, post
 from ..services.notify import add_task
 from .common import get_or_404, row
@@ -50,14 +50,14 @@ def reports(user: User = Viewer, db: Session = Depends(get_db)):
     return [row(r) for r in db.scalars(select(Report).order_by(Report.starts_on.desc(), Report.id.desc()).limit(60))]
 
 
-@router.post("/reports")
+@router.post("/reports", dependencies=[person_limit("report", 10, 60)])
 def make_report(period: str = Query(pattern="^(daily|weekly)$"), user: User = Member, db: Session = Depends(get_db)):
     r = analytics.build_report(db, period)
     db.commit()
     return row(r)
 
 
-@router.post("/automation/run", status_code=202)
+@router.post("/automation/run", status_code=202, dependencies=[person_limit("automation", 5, 60)])
 def automation(user: User = Manager, db: Session = Depends(get_db)):
     """Runs the daily automations now: follow-ups, unanswered alerts, retention and reports."""
     return row(jobs.enqueue(db, "daily"))
@@ -120,7 +120,7 @@ def scoring(user: User = Viewer, db: Session = Depends(get_db)):
     return {"active": row(cfg), "history": [row(x) for x in db.scalars(select(ScoringConfig).order_by(ScoringConfig.id.desc()))]}
 
 
-@router.put("/scoring")
+@router.put("/scoring", dependencies=[person_limit("scoring", 10, 60)])
 def set_scoring(body: ScoringIn, user: User = Admin, db: Session = Depends(get_db)):
     """Saves a new version and rescores. Old scores keep the version they were made with."""
     csvc.active_config(db)

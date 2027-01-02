@@ -51,18 +51,16 @@ def test_the_log_leaves_out_personal_details(client, monkeypatch):
 
 
 def test_copies_of_the_api_share_one_limit(client, db, monkeypatch):
-    monkeypatch.setattr(get_settings(), "task_mode", "request")
     monkeypatch.setenv("VERCEL", "1")
     monkeypatch.setattr(security.time, "time", lambda: 1_800_000_000.0)
     hit = lambda ip: client.post("/api/auth/demo", headers={"x-real-ip": ip}).status_code  # noqa: E731
     codes = []
     for _ in range(31):
-        security._hits.clear()  # a fresh copy of the process each time
         codes.append(hit("203.0.113.1"))
     assert codes == [404] * 30 + [429] and hit("203.0.113.2") == 404
     assert db.scalar(select(func.count()).select_from(RateHit)) == 2
     assert not any("203.0.113" in k for k in db.scalars(select(RateHit.key)))
-    monkeypatch.setattr(security.time, "time", lambda: 1_800_000_300.0)
+    monkeypatch.setattr(security.time, "time", lambda: 1_800_000_000.0 + 2 * 86400)
     assert hit("203.0.113.1") == 404 and db.scalar(select(func.count()).select_from(RateHit)) == 1  # old counts are cleared
 
 
@@ -103,4 +101,4 @@ def test_every_route_that_can_call_a_model_for_a_guest_is_limited():
     for mod in (creators, outreach):
         for r in mod.router.routes:
             if r.path.endswith("/translate"):
-                assert any(d.call.__qualname__.startswith("rate_limit") for d in r.dependant.dependencies), r.path
+                assert any(d.call.__qualname__.startswith("person_limit") for d in r.dependant.dependencies), r.path

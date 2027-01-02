@@ -7,7 +7,7 @@ from ..db import get_db
 from ..discovery import csv_import
 from ..models import Campaign, CampaignCreator, Creator, Job, User
 from ..schemas import CampaignIn
-from ..security import Manager, Member, Viewer, audit, rate_limit
+from ..security import Manager, Member, Viewer, audit, person_limit
 from ..services import creators as svc, jobs
 from .common import get_or_404, row
 
@@ -71,7 +71,7 @@ def archive(cid: int, user: User = Manager, db: Session = Depends(get_db)):
     return view(db, c)
 
 
-@router.post("/campaigns/{cid}/discover", status_code=202, dependencies=[rate_limit("discover", 6, 60)])
+@router.post("/campaigns/{cid}/discover", status_code=202, dependencies=[person_limit("discover", 6, 60)])
 def discover(cid: int, user: User = Member, db: Session = Depends(get_db)):
     c = get_or_404(db, Campaign, cid, "Campaign")
     if c.status == "archived":
@@ -80,13 +80,13 @@ def discover(cid: int, user: User = Member, db: Session = Depends(get_db)):
     return row(jobs.enqueue(db, "discover", campaign_id=cid, actor_id=user.id))
 
 
-@router.post("/campaigns/{cid}/enrich", status_code=202)
+@router.post("/campaigns/{cid}/enrich", status_code=202, dependencies=[person_limit("enrich", 10, 60)])
 def enrich(cid: int, user: User = Member, db: Session = Depends(get_db)):
     get_or_404(db, Campaign, cid, "Campaign")
     return row(jobs.enqueue(db, "enrich", campaign_id=cid))
 
 
-@router.post("/campaigns/{cid}/import")
+@router.post("/campaigns/{cid}/import", dependencies=[person_limit("import", 10, 60)])
 def import_csv(cid: int, file: UploadFile, user: User = Member, db: Session = Depends(get_db)):
     c = get_or_404(db, Campaign, cid, "Campaign")
     raw = file.file.read(MAX_UPLOAD + 1)
@@ -107,7 +107,7 @@ def job_list(status: str = "failed", user: User = Manager, db: Session = Depends
     return [row(j) for j in db.scalars(select(Job).where(Job.status == status).order_by(Job.id.desc()).limit(100))]
 
 
-@router.post("/jobs/{jid}/retry", status_code=202)
+@router.post("/jobs/{jid}/retry", status_code=202, dependencies=[person_limit("job-retry", 10, 60)])
 def retry(jid: int, user: User = Member, db: Session = Depends(get_db)):
     j = get_or_404(db, Job, jid, "Job")
     if j.status != "failed":

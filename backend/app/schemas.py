@@ -28,11 +28,43 @@ class Login(BaseModel):
     password: str = Field(max_length=200)
 
 
+    code: str | None = Field(default=None, max_length=20, description="From the authenticator app, or a spare code")
+
+
+class Forgot(BaseModel):
+    email: EmailStr
+
+
+NewPassword = Annotated[str, Field(min_length=10, max_length=200)]
+
+
+class Reset(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+    password: NewPassword
+
+
+class PasswordChange(BaseModel):
+    current: str = Field(max_length=200)
+    password: NewPassword
+
+
+class Code(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class Password(BaseModel):
+    password: str = Field(max_length=200)
+
+
+class PasswordAndCode(Password, Code):
+    pass
+
+
 class UserIn(BaseModel):
     email: EmailStr
     name: str = Field(min_length=1, max_length=120)
     role: Literal["viewer", "member", "manager", "admin"] = "member"
-    password: str = Field(min_length=10, max_length=200)
+    password: NewPassword
 
 
 class UserPatch(BaseModel):

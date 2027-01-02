@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6380/0"
     secret_key: str = DEV_SECRET
     session_hours: int = 12
+    # The address people open. Password links point here; it is never taken from the request, which a visitor controls.
+    public_url: str = "http://localhost:3000"
+    # Managers and admins must use two-step sign-in before they can approve, send or change settings.
+    mfa_required: bool = False
     # Visitors can enter as this account without a password. It must be a viewer. Empty turns this off.
     demo_email: str = ""
     # Also let visitors enter as these made-up team members, for example "member,manager,admin". Ignored when real email is on.
@@ -41,6 +45,8 @@ class Settings(BaseSettings):
     openrouter_free_only: bool = True
     # OpenRouter's free tier allows about 50 requests a day. Past this, templates and rules take over.
     llm_daily_limit: int = 45
+    # What one visitor's demo copy may use of that, so nobody empties it for everyone.
+    llm_demo_limit: int = 10
     llm_input_cost_per_mtok: float = 0.0
     llm_output_cost_per_mtok: float = 0.0
 

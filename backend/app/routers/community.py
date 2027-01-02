@@ -9,7 +9,7 @@ from .. import workspace
 from ..db import enter, get_db
 from ..models import CommunityMembership, CommunityMessage, Creator, User
 from ..schemas import MembershipIn, MessageIn, Messages, ResponseIn
-from ..security import Member, Viewer, audit
+from ..security import Member, Viewer, audit, person_limit, rate_limit
 from ..services import community as svc
 from .common import creator_brief, get_or_404, row
 
@@ -31,7 +31,7 @@ def _ingest(db, items: list[MessageIn]):
     return {"created": new, "already_known": len(items) - new}
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[person_limit("community-import", 10, 60)])
 def import_messages(body: Messages, user: User = Member, db: Session = Depends(get_db)):
     res = _ingest(db, body.messages)
     audit(db, user, "community.import", "community", None, **res)
@@ -39,7 +39,7 @@ def import_messages(body: Messages, user: User = Member, db: Session = Depends(g
     return res
 
 
-@router.post("/ingest")
+@router.post("/ingest", dependencies=[rate_limit("ingest", 300, 60)])
 def ingest(body: Messages, x_ingest_token: str = Header(default=""), db: Session = Depends(get_db)):
     """For the Discord bot. It belongs to the first team on this server."""
     want = get_settings().ingest_token

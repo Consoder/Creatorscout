@@ -16,7 +16,7 @@ from .conftest import HASH, author
 from .test_scale import fill
 
 GETS = ["/home", "/creators", "/creators?q=aa", "/pipeline", "/analytics/overview", "/analytics/details", "/drafts", "/outreach/status", "/conversations", "/tasks", "/tasks?status=done", "/campaigns", "/duplicates",
-        "/notifications", "/jobs", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement"]
+        "/notifications", "/jobs", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement", "/auth/sessions"]
 
 
 def other_team(name="Rivals", role="admin"):
@@ -149,7 +149,7 @@ def test_a_copy_is_whole_and_points_only_at_itself(db, demo):
     demo()
     source, org = db.info["org"], db.scalar(select(m.Organization.id).where(m.Organization.kind == "demo"))
     for t in Base.metadata.sorted_tables:
-        if "organization_id" not in t.c:
+        if "organization_id" not in t.c or t.name in workspace.LEAVE_OUT:
             continue
         for c in t.c:
             for fk in c.foreign_keys:

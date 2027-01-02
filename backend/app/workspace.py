@@ -20,7 +20,7 @@ from .models import NO_LOGIN, Organization, User, now
 IDLE = timedelta(hours=24)
 BUSY = timedelta(hours=1)
 MOST = 40  # copies kept at once: about 3 MB each
-LEAVE_OUT = {"llm_calls"}
+LEAVE_OUT = {"llm_calls", "sessions", "password_resets"}
 LINKS = {r"(/creators/)(\d+)": "creators", r"(creator=)(\d+)": "creators", r"(/campaigns/)(\d+)": "campaigns", r"(campaign=)(\d+)": "campaigns", r"^(high:)(\d+)$": "creators", r"^(unanswered:)(\d+)$": "community_messages"}
 ENTITIES = {"creator": "creators", "campaign": "campaigns", "draft": "outreach_drafts", "task": "engagement_tasks", "community": "community_messages", "scoring": "scoring_configs"}
 PARAMS = {"creator_id": "creators", "creator_ids": "creators", "draft_id": "outreach_drafts", "actor_id": "users"}
@@ -70,7 +70,7 @@ def _rewrite(table: str, r: dict, new: dict[str, dict[int, int]]):
     elif table == "audit_logs":
         r["entity_id"] = new[ENTITIES[r["entity"]]].get(r["entity_id"]) if r["entity"] in ENTITIES else None
     elif table == "users":
-        r["password_hash"] = NO_LOGIN
+        r.update(password_hash=NO_LOGIN, mfa_on=False, mfa_secret=None, mfa_spare=None, mfa_step=0)
 
 
 def _wanted(table: str, r: dict) -> bool:

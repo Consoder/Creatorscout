@@ -9,7 +9,7 @@ from ..models import (AuditLog, Campaign, CampaignCreator, CommunityMembership, 
 from ..normalise import COUNTRIES, LANGUAGES, name_key
 from ..pipeline import STAGES, allowed_manual, move
 from ..schemas import ContactIn, CreatorPatch, Ids, StageIn
-from ..security import ROLES, Manager, Member, Viewer, audit, rate_limit
+from ..security import ROLES, Manager, Member, Viewer, audit, person_limit
 from ..services import analytics, creators as svc, jobs, outreach
 from ..services.notify import close_tasks
 from .common import creator_brief, get_or_404, row
@@ -99,7 +99,7 @@ def verify(cid: int, body: CreatorPatch, user: User = Member, db: Session = Depe
     return show(cid, user, db)
 
 
-@router.post("/creators/{cid}/contact")
+@router.post("/creators/{cid}/contact", dependencies=[person_limit("contact", 20, 60)])
 def contact(cid: int, body: ContactIn, user: User = Member, db: Session = Depends(get_db)):
     """A person checked the address. Real letters only go to addresses confirmed here."""
     c = get_or_404(db, Creator, cid, "Creator")
@@ -143,12 +143,12 @@ def suppress(cid: int, user: User = Member, db: Session = Depends(get_db)):
     return creator_brief(c)
 
 
-@router.post("/creators/enrich", status_code=202)
+@router.post("/creators/enrich", status_code=202, dependencies=[person_limit("enrich", 10, 60)])
 def enrich(body: Ids, user: User = Member, db: Session = Depends(get_db)):
     return row(jobs.enqueue(db, "enrich", creator_ids=body.creator_ids, use_ai=len(body.creator_ids) <= 5))
 
 
-@router.post("/creators/{cid}/translate", dependencies=[rate_limit("translate", 20, 60)])
+@router.post("/creators/{cid}/translate", dependencies=[person_limit("translate", 20, 60)])
 def translate(cid: int, language: str, user: User = Viewer, db: Session = Depends(get_db)):
     c = get_or_404(db, Creator, cid, "Creator")
     if language not in ai.T:

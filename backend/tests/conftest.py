@@ -15,7 +15,7 @@ from app.config import get_settings
 from app.db import Base, SessionLocal, engine
 from app.discovery.base import AuthorRecord, WorkRecord
 from app.main import app
-from app.security import _hits, hash_password
+from app.security import hash_password
 
 HASH = hash_password("correct horse battery")
 
@@ -34,8 +34,9 @@ def schema():
 
 
 @pytest.fixture(autouse=True)
-def reset_limits():
-    _hits.clear()
+def reset_limits(schema):
+    with engine.begin() as c:
+        c.execute(m.RateHit.__table__.delete())
 
 
 @pytest.fixture

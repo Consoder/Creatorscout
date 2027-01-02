@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import EVERYONE
-from ..models import LLMCall, now
+from ..models import LLMCall, Organization, now
 
 T = TypeVar("T", bound=BaseModel)
 TEMPLATE = "template"
@@ -43,6 +43,12 @@ def active() -> tuple[str, str] | None:
 def calls_today(db: Session) -> int:
     """Every workspace together: they share one key and its daily allowance."""
     return db.scalar(select(func.count(LLMCall.id)).where(LLMCall.created_at >= now() - timedelta(hours=24)), execution_options=EVERYONE)
+
+
+def demo_used_up(db: Session) -> bool:
+    """One visitor's demo copy gets a small share of the day's calls."""
+    kind, used = db.execute(select(Organization.kind, select(func.count(LLMCall.id)).where(LLMCall.created_at >= now() - timedelta(hours=24)).scalar_subquery()).where(Organization.id == db.info["org"])).one()
+    return kind == "demo" and used >= get_settings().llm_demo_limit
 
 
 def _anthropic(model, system, user, schema, usage):
@@ -101,7 +107,7 @@ def _openai(model, system, user, schema, usage):
 def generate(db: Session, task: str, version: str, system: str, user: str, schema: type[T], fallback: Callable[[], T], use_ai: bool = True) -> tuple[T, str]:
     """Returns (output, generated_by). `generated_by` is "template" whenever no model wrote the text."""
     which = active()
-    if not which or not use_ai or calls_today(db) >= get_settings().llm_daily_limit:
+    if not which or not use_ai or calls_today(db) >= get_settings().llm_daily_limit or demo_used_up(db):
         return fallback(), TEMPLATE
     provider, model = which
     usage, start, error, out = Usage(), time.monotonic(), None, None

@@ -11,12 +11,23 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | GET | `/auth/demo` | anyone |  |
 | POST | `/auth/demo` | anyone | Anyone who can change things gets a private copy of the demo, and keeps it while trying the other roles. |
 | POST | `/auth/login` | anyone |  |
-| POST | `/auth/logout` | anyone |  |
+| POST | `/auth/logout` | anyone | Ends the session on the server too, so a copied cookie is worthless afterwards. |
+| POST | `/auth/forgot` | anyone | Always the same answer, just as fast, so it doesn't tell a stranger who has an account. |
+| POST | `/auth/reset` | anyone |  |
+| POST | `/auth/password` | viewer | Other devices are signed out. |
+| GET | `/auth/sessions` | viewer | Where this account is signed in. |
+| DELETE | `/auth/sessions` | viewer | Signs out every other device. |
+| DELETE | `/auth/sessions/{sid}` | viewer |  |
+| POST | `/auth/two-step/start` | viewer | A key and a picture for an authenticator app. Nothing changes until a code from the app is confirmed. |
+| POST | `/auth/two-step/confirm` | viewer | Turns it on, signs out other devices, and returns the spare codes once. |
+| POST | `/auth/two-step/off` | viewer |  |
 | POST | `/auth/demo/reset` | viewer | Throws away the visitor's copy of the demo and starts a fresh one in the same role. |
 | GET | `/auth/me` | viewer |  |
 | GET | `/users` | viewer |  |
 | POST | `/users` | admin |  |
 | PATCH | `/users/{uid}` | admin |  |
+| POST | `/users/{uid}/reset-link` | admin | For someone who can't get email: an admin hands them the link. It is shown once and works once. |
+| POST | `/users/{uid}/two-step/off` | admin | For someone who lost both the phone and the spare codes. They are signed out everywhere. |
 
 ## Writers
 
