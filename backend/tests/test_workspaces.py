@@ -198,3 +198,28 @@ def test_nobody_can_sign_in_to_a_copied_account(db, demo):
     demo()
     c = TestClient(app)
     assert c.post("/api/auth/login", json={"email": "admin@example.com", "password": "!"}).status_code == 401
+
+
+def test_a_demo_with_a_sent_letter_can_be_copied_twice(db, demo):
+    from app.services import outreach
+    c = db.scalar(select(m.Creator).where(m.Creator.wikidata_id == "Q1"))
+    c.stage = "approved"
+    d = m.OutreachDraft(creator_id=c.id, language="en", subject="s", body="b", evidence=[], generated_by="template", status="approved")
+    db.add(d)
+    db.commit()
+    outreach.send(db, d, None)
+    demo("manager")
+    demo("member")
+    keys = list(db.scalars(select(m.Delivery.key), execution_options=EVERYONE))
+    assert len(keys) == len(set(keys)) == 3
+
+
+def test_a_copy_gives_a_new_value_to_everything_that_must_be_unique(db):
+    """A new column that is unique across all workspaces has to be renewed in `_rewrite`, and then named here."""
+    from sqlalchemy import UniqueConstraint
+    found = set()
+    for t in Base.metadata.sorted_tables:
+        if "organization_id" in t.c and t.name not in workspace.LEAVE_OUT:
+            sets = [set(x.columns) for x in t.constraints if isinstance(x, UniqueConstraint)] + [set(i.columns) for i in t.indexes if i.unique and i.columns]
+            found |= {(t.name, *sorted(c.name for c in s)) for s in sets if not any(c.name == "organization_id" or c.foreign_keys for c in s)}
+    assert found == {("deliveries", "key")}

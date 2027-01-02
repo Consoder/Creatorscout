@@ -69,6 +69,8 @@ def _rewrite(table: str, r: dict, new: dict[str, dict[int, int]]):
         r["link"], r["dedupe_key"] = r["link"] and linked(r["link"]), r["dedupe_key"] and linked(r["dedupe_key"])
     elif table == "audit_logs":
         r["entity_id"] = new[ENTITIES[r["entity"]]].get(r["entity_id"]) if r["entity"] in ENTITIES else None
+    elif table == "deliveries":
+        r.update(key=secrets.token_hex(16), provider_id=None)  # names one real letter, so a copy can't share it
     elif table == "users":
         r.update(password_hash=NO_LOGIN, mfa_on=False, mfa_secret=None, mfa_spare=None, mfa_step=0)
 
