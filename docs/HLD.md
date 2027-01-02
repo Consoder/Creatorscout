@@ -50,7 +50,7 @@ flowchart TB
 | Part | Job | Keeps state? |
 |---|---|---|
 | **web** | Pages and interaction. Holds no secrets and never talks to the database | No |
-| **api** | Every rule, every permission, every write | No, so copies can be added freely |
+| **api** | Every rule, every permission, every write | No, so copies can be added freely. A test runs two side by side |
 | **PostgreSQL** | The only source of truth, including jobs and shared rate limits | Yes |
 | **Helper model** | A file shipped with the API. Questions never leave the server | No |
 
@@ -100,16 +100,20 @@ Finding and researching authors takes longer than a web request should. Every su
 | `celery` | Workers, through Redis | Several servers and heavy use |
 | `request` | The same request, after its answer has been sent | Serverless hosts that stop the process between requests |
 
-A job is claimed with one atomic update, so a message delivered twice does no harm. Jobs left behind by a restart are marked failed with an explanation.
+A job is claimed with one atomic update, so a message delivered twice does no harm. The one who claims it holds a lease and renews it while working. If the process dies, the lease runs out and another takes over, and a late finisher can't overwrite the new result. Errors that may pass are tried again with growing waits; after the last try the job waits for a person in Settings.
 
 ## 5. When something fails
 
 | Failure | What the user sees | What happens |
 |---|---|---|
-| A catalogue is down | Results from the others, with the failed one named | 3 tries with growing waits, then reported on the job |
+| A catalogue is down | Results from the others, with the failed one named | 3 tries with growing waits. After 5 failures in a row nobody asks it for 30 seconds (a circuit breaker) |
+| The browser loses the connection | Nothing | It sends the request again with the same `Idempotency-Key`, and the work is done once |
+| The mail service does not answer | "Did this letter arrive?" | The letter is not sent again until a person has looked |
+| The cache is down | Nothing | Numbers are worked out again |
+| A new release is broken | The old version returns | `scripts/deploy.mjs` looks at the site and rolls back |
 | The language model fails or its daily cap is reached | A template letter, labelled as a template | The call is logged with its error |
 | One author breaks research | The rest finish | That author is marked failed, with the reason |
-| The API restarts during a job | "The server restarted. Run it again" | `recover()` at start-up |
+| The API restarts during a job | The job goes on a little later | Its lease runs out and it is picked up again |
 | A bug | A calm message with a short id | The full error is in the log under that id |
 | The database is down | `/api/health` fails | A monitor can raise an alarm |
 
@@ -133,6 +137,6 @@ What would come next:
 | One API | Microservices | One small team, and rules that share transactions | Parts can't be scaled separately |
 | PostgreSQL for shared rate limits and locks | Redis | One thing fewer to run on a free host | One short write for each limited request |
 | Arithmetic score | A learned model | It can be explained and argued with, and there is no honest training data | Weights are chosen by a person |
-| Written bot answers | A chat model | It can't leak, invent or be talked round | It knows only what was written |
-| Cookie session | Tokens in the browser's storage | Scripts on the page can't read it | Needs same-site protection |
+| Written bot answers and fixed counts | A chat model | It can't leak, invent or be talked round | It knows only what was written, and counts only what it was taught to count |
+| Sessions in the database | Signed tokens | They can be ended at once | One more look in the database for each request |
 | Simulated sending by default | Real email | A demo must never write to a real person | The email path has not been used live |

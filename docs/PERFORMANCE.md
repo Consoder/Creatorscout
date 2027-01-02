@@ -4,6 +4,8 @@ The demo has 240 writers. To find out what would break first, `backend/tests/ben
 
 Measured on one 4-core laptop that also ran PostgreSQL in Docker, so read the ratios and not the absolute times. Repeat runs vary by roughly 50%; small differences mean nothing.
 
+These times were taken before workspaces, the outbox and sessions were added, and have not been taken again since. The tests that count queries do run on every push.
+
 ## Before and after
 
 | What | Before | After | What fixed it |
@@ -73,6 +75,14 @@ What remains is processor time: one Python process served 24 to 29 requests a se
 ## 6. A bug the clock uncovered
 
 Scores include "a book in the last five years". When 2026 became 2027 during this work, four saved scores were out of date and nothing would have refreshed them. The daily job now rescores everyone, 1,000 at a time.
+
+## 7. Saved numbers that are never old
+
+With `CACHE_URL` set, the three heavy number pages are kept in Redis for a minute. Each workspace has a version number that is part of every key. Saving anything raises it, so the next look finds nothing under the new number and counts afresh. Without Redis, or when it is down, the numbers are worked out as before.
+
+## 8. Knowing how fast it is
+
+Each server sorts its answer times into buckets that are 25% wider one after the other, and adds them to a shared table every 15 seconds. That gives p50, p95 and p99 for each route at most one bucket off, however many servers there are. Admins see them in Settings; `/api/metrics` offers them to Prometheus.
 
 ## Keeping it fast
 

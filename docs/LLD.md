@@ -52,7 +52,12 @@ erDiagram
 | `llm_calls` | Model, tokens, cost, time and error for each call |
 | `community_messages`, `community_memberships` | Questions from communities |
 | `engagement_tasks`, `notifications`, `reports` | Team to-dos, notices, saved reports |
+| `organizations` | Workspaces. Every table above and below belongs to one, except the three that only count |
+| `sessions`, `password_resets` | Who is signed in and open password links, each by a hash |
+| `deliveries` | The outbox: every try to send a letter |
+| `answers` | Answers kept for an hour for repeated requests |
 | `rate_hits` | Shared request counts, keyed by a hash |
+| `request_stats`, `error_groups` | How fast answers were, and what broke |
 | `audit_logs` | Who did what, and when |
 
 Rules the database itself guards: unique catalogue ids, one row for each author in a campaign, one row for each title of an author, one opt-out for each key, one message for each external id.
@@ -81,7 +86,7 @@ A few steps back are also allowed, and any stage can go to `rejected`. [`pipelin
 
 ## 3. A letter
 
-`pending → approved → sending → sent`, or `rejected`, or `failed`.
+`pending → approved → sending → sent`, or `rejected`, or `failed`, or `unsure` when a person has to look.
 
 Sending starts with a claim:
 
@@ -89,7 +94,7 @@ Sending starts with a claim:
 UPDATE outreach_drafts SET status = 'sending' WHERE id = :id AND status = 'approved'
 ```
 
-If no row changed, someone else has it. Two clicks, two tabs or two servers can't send the same letter twice. For real email, counting today's letters and claiming happen behind one lock, so the daily limit holds too. Before the claim, `send()` checks for an opt-out, the author's stage and, for real email, a recorded address and the daily limit.
+In the same transaction the letter goes into the outbox (`deliveries`), before anything leaves the server. So a crash at any point leaves a row that says what was going on. If no row changed, someone else has it. Two clicks, two tabs or two servers can't send the same letter twice. For real email, counting today's letters and claiming happen behind one lock, so the daily limit holds too. Before the claim, `send()` checks for an opt-out, the author's stage and, for real email, a recorded address and the daily limit.
 
 ## 4. The score
 
@@ -133,13 +138,17 @@ flowchart LR
   Q[Question] --> C[Clean: length, accents, Hindi letters]
   C --> I{Asks for the inside?}
   I -->|yes| N[One fixed refusal]
-  I -->|no| V[Three votes: words, nearest known question, classifier]
+  I -->|no| K{Asks for a number, and is signed in?}
+  K -->|yes| L[Count in their own workspace]
+  K -->|no| V[Three votes: words, nearest known question, classifier]
   V --> S{Clear winner?}
   S -->|yes| A[Written answer]
   S -->|no| D[Offer up to three choices]
 ```
 
 The model turns a sentence into numbers on our own server. It can't write. `python -m app.teach` learns from [help.txt](../backend/app/help.txt); run it after editing that file.
+
+**Live numbers** ([counts.py](../backend/app/counts.py)). A question becomes a `Wish`: a thing (writers, letters, tasks…), a step, a country, a genre, a period. Each can only be a value from a fixed list, and spelling is mended toward those lists. What the lists can't express is answered with "I can't count that", and a word it does not know is admitted in the answer. The words of the question never become part of a query, except a full name, which is looked up as a bound value. The counts come from the functions behind the screens.
 
 ## 8. A request from the outside in
 
@@ -148,14 +157,15 @@ The model turns a sentence into numbers on our own server. It can't write. `pyth
 | 1. Guard | `guard.py` | Cross-site writes (403), bodies over 5.5 MB (413), error details (500 with an id) |
 | 2. Waiting line | `guard.Bulkhead` | The 201st request in line (503). Eight are served at a time |
 | 3. Rate limit | `security.rate_limit` | Too many tries (429) |
-| 4. Session | `security.current_user` | Missing, expired or switched-off accounts (401) |
-| 5. Role | `security.require` | Too little permission (403) |
-| 6. Input | `schemas.py` | Wrong shape or size (422) |
-| 7. Service | `services/*` | Broken product rules (409) |
+| 4. Repeats | `once.py` | Work already done for this `Idempotency-Key`: the first answer is sent again |
+| 5. Session | `security.current_user` | Missing, expired or switched-off accounts (401) |
+| 6. Role | `security.require` | Too little permission (403) |
+| 7. Input | `schemas.py` | Wrong shape or size (422) |
+| 8. Service | `services/*` | Broken product rules (409) |
 
 ### Rate limit
 
-One process counts in memory with a sliding window. Several copies (`TASK_MODE=request`) count together in PostgreSQL with one statement:
+All copies count together in PostgreSQL with one statement:
 
 ```sql
 INSERT INTO rate_hits (key, slot, count) VALUES (:hash, :slot, 1)

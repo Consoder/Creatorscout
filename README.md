@@ -6,7 +6,7 @@
 
 ![The landing page](docs/images/landing.png)
 
-No account is needed. Press **Sign in**, pick one of four roles, and a short tour plays by itself.
+No account is needed. Press **Sign in**, pick one of four roles, and a short tour plays by itself. Each page has an **i** that says why it is there, and the book in the corner answers questions such as "how many writers are approved?".
 
 ---
 
@@ -85,7 +85,10 @@ The full story is in [docs/HLD.md](docs/HLD.md).
 
 - **The score is arithmetic, not AI.** Six weighted parts add up to 100, and each says why. The same author always gets the same number. ([scoring.py](backend/app/scoring.py))
 - **A person approves every letter.** `sent` can only follow `approved`, and only a manager can approve. The database claims a letter before it goes out, so two clicks can't send it twice. ([outreach.py](backend/app/services/outreach.py))
+- **Each team is alone.** Every row belongs to a workspace, and a query that forgets to say which one fails instead of showing another team's data. Whoever changes something in the demo gets a private copy. ([db.py](backend/app/db.py), [workspace.py](backend/app/workspace.py))
+- **A crash loses no letter and doubles none.** Letters go through an outbox. When it is unclear whether one left, a person is asked instead of a second one being sent. ([post.py](backend/app/services/post.py))
 - **"Stop writing to me" is permanent.** Opt-outs live in their own table and survive deletion and re-import.
+- **It says how sure it is.** Each fact is marked sure, quite sure, not sure or not known, with the reason. The score is checked against real outcomes, and says so when there are too few. ([confidence.py](backend/app/confidence.py), [evaluation.py](backend/app/services/evaluation.py))
 - **The stage can't be faked.** One module changes a writer's stage, every change is a stored event, and *contacted* or *replied* can't be set by hand. ([pipeline.py](backend/app/pipeline.py))
 - **The bot can't leak.** It says only answers that a person wrote, or a number it counted. To count, it turns a question into choices from fixed lists. It has no code for passwords, settings, addresses or the text of letters, and it reads only the workspace of the person who is signed in. ([helper.py](backend/app/helper.py), [counts.py](backend/app/counts.py))
 
@@ -136,9 +139,9 @@ Every setting is explained in [backend/.env.example](backend/.env.example). Noth
 ## Tests
 
 ```bash
-cd backend  && pytest                # 146 tests, on a database of their own
-cd frontend && npm test              # 15 unit tests
-cd frontend && npm run e2e           # 65 browser tests, with accessibility checks
+cd backend  && pytest                # 290 tests, on databases of their own
+cd frontend && npm test              # 20 unit tests
+cd frontend && npm run e2e           # 77 browser tests, with accessibility checks
 ```
 
 The helper bot is measured on questions it was never taught: of 224, it answers 84% correctly straight away and reaches the right answer in 96% once its "do you mean…" choices are counted. GitHub Actions runs the same tests on every push.
@@ -148,7 +151,15 @@ The helper bot is measured on questions it was never taught: of 224, it answers 
 ```
 backend/app
   guard.py        the outermost layer: request id, log line, size limit, same-site check
-  security.py     sign-in, roles, rate limits, audit log
+  security.py     roles, rate limits, audit log
+  accounts.py     sessions, password links, two-step codes
+  db.py           keeps workspaces apart, time limits
+  once.py         a repeated request is done once
+  breaker.py      leaves a service that is down alone
+  cache.py        optional Redis cache
+  watch.py        speed and errors
+  trace.py        OpenTelemetry
+  backup.py       make, test and restore backups
   routers/        HTTP only: check the role, check the input, call a service
   services/       the rules of the product
   discovery/      one file for each public source
@@ -161,14 +172,33 @@ frontend
   app/            one folder for each screen
   components/     shared parts, such as the tour (guide.tsx) and the bot (ask.tsx)
   e2e/            browser tests
-docs/             HLD, LLD, performance, operations, API
+scripts/          deploy, look, and go back if it is broken
+docs/             HLD, LLD, performance, operations, API, pilot plan
 ```
+
+## What has been checked, and how
+
+Everything in this table has a test that runs on every push, unless it says otherwise.
+
+| Claim | How it is checked |
+|---|---|
+| Teams can't see each other | Every list is read before and after another team moves in, and every address with an id is tried from outside |
+| A letter is sent once | Eight clicks at the same moment; a server stopped at each step |
+| Two servers act as one | Two real API processes on one database share sessions, limits and repeated requests |
+| The bot tells no secrets | Attack questions, alone and glued to real ones, asked by a signed-in admin. No writes reach the database |
+| The bot's numbers are the screen's numbers | Each is compared with the Analytics page and with the list its link opens |
+| Backups can be restored | Each test run makes one, restores it into a spare database and compares every table |
+| A broken release goes back by itself | The deploy script runs against a pretend host, not yet against the live one |
+| Pages are usable by everyone | axe, keyboard checks, phone and laptop sizes |
+| Pages don't jump while loading | Layout shift is measured on twelve pages, on both sizes, and must stay under 0.1 |
 
 ## Known limits
 
-- Visitors share one demo database, so one visitor can see what another changed.
-- Real email, the Discord bot, Google Books and the Celery worker are written but have not been used against live services.
+- **Not used for real yet:** sending through SMTP or Resend, delivery reports, the Discord bot, Google Books, and the Celery worker. Their code is tested against stand-ins only.
+- **Needs switching on:** the Redis cache, OpenTelemetry, the metrics address, and the nightly backup, which waits for two repository secrets.
+- No outside reviewer has tested the security, and no real team has used this yet. [The plan for a first pilot](docs/PILOT.md) says what would be measured.
 - On Vercel the daily clean-up is started by hand from Settings.
-- The live demo has no language model key. Letters come from templates there, and translating new text is off.
+- Without a language model key, letters come from templates and translating new text is off.
+- A load balancer has not been tried. Two servers side by side have.
 
 This is an independent portfolio project by [Consoder](https://github.com/Consoder). It is not connected with any company or any author it lists.
