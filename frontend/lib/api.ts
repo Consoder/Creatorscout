@@ -12,9 +12,15 @@ function message(detail: unknown, status: number) {
   return status >= 500 ? "The server could not complete this. Check that the API is running" : `Request failed (${status})`;
 }
 
+/** randomUUID only exists on https and localhost. */
+const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 export async function api<T = unknown>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const form = body instanceof FormData;
-  const r = await fetch(`/api${path}`, { method, headers: body && !form ? { "Content-Type": "application/json" } : undefined, body: form ? body : body ? JSON.stringify(body) : undefined });
+  const form = body instanceof FormData, headers: Record<string, string> = body && !form ? { "Content-Type": "application/json" } : {};
+  // With this key the server does the work once, however often the request arrives. So a lost connection can be tried again.
+  if (method === "POST") headers["Idempotency-Key"] = key();
+  const send = () => fetch(`/api${path}`, { method, headers, body: form ? body : body ? JSON.stringify(body) : undefined });
+  const r = await send().catch(async (e) => { if (method !== "POST" || path.startsWith("/auth") || path === "/ask") throw e; await new Promise((ok) => setTimeout(ok, 800)); return send(); });
   const data = r.status === 204 ? null : await r.json().catch(() => null);
   if (!r.ok) {
     if (r.status === 401 && path !== "/auth/login") window.location.href = "/login";

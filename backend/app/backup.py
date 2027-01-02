@@ -29,7 +29,7 @@ def _tool(name: str, url: URL, *args: str, **kw) -> subprocess.CompletedProcess:
     """The password travels in the environment, where other people on the machine can't list it."""
     before = shlex.split(os.environ.get("PG_TOOLS", ""))
     host, port = url.host or "localhost", str(url.port or 5432)
-    if before:  # the tool runs next to the database itself
+    if "exec" in before:  # the tool runs next to the database itself
         at = len(before) - 1
         host, port, before = "127.0.0.1", "5432", [*before[:at], "-e", "PGPASSWORD", "-e", "PGSSLMODE", before[at]]
     ssl = url.query.get("sslmode", "prefer")

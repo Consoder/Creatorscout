@@ -27,6 +27,7 @@ jobs:
       - name: Migrations match the models
         run: alembic upgrade head && alembic check
       - run: pytest -q -n auto --dist worksteal
+        env: {PG_TOOLS: docker run --rm -i --network host -e PGPASSWORD -e PGSSLMODE postgres:16-alpine}
       - name: The API list is up to date
         run: python -m tests.routes && git diff --exit-code ../docs/API.md
 

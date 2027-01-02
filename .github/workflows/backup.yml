@@ -1,0 +1,43 @@
+# Saves the live database every night, encrypted, and proves that the copy can be restored.
+# Does nothing until the repository has two secrets: BACKUP_DATABASE_URL (a direct address, not a pooled one) and
+# BACKUP_KEY (32 characters or more; keep a copy elsewhere, because nothing opens a backup without it).
+name: Backup
+on:
+  schedule: [{cron: "17 2 * * *"}]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: backup}
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
+      PG_TOOLS: docker run --rm -i --network host -e PGPASSWORD -e PGSSLMODE postgres:17-alpine
+    services:
+      db:
+        image: postgres:17-alpine
+        env: {POSTGRES_USER: drill, POSTGRES_PASSWORD: drill, POSTGRES_DB: drill}
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U drill" --health-interval 3s --health-retries 20
+    defaults: {run: {working-directory: backend}}
+    steps:
+      - id: ready
+        working-directory: .
+        run: if [ -n "$URL" ] && [ -n "$BACKUP_KEY" ]; then echo "yes=1" >> "$GITHUB_OUTPUT"; else echo "::notice::No backup was made. Add the secrets BACKUP_DATABASE_URL and BACKUP_KEY"; fi
+      - if: steps.ready.outputs.yes
+        uses: actions/checkout@v4
+      - if: steps.ready.outputs.yes
+        uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt}
+      - if: steps.ready.outputs.yes
+        run: pip install -r requirements.txt
+      - if: steps.ready.outputs.yes
+        run: DATABASE_URL="$URL" python -m app.backup make ../backups
+      - name: Restore it into a spare database and compare every table
+        if: steps.ready.outputs.yes
+        run: DATABASE_URL=postgresql+psycopg://drill:drill@127.0.0.1:5433/drill python -m app.backup drill ../backups/*.dump
+      - if: steps.ready.outputs.yes
+        uses: actions/upload-artifact@v4
+        with: {name: backup, path: backups, retention-days: 30, if-no-files-found: error}

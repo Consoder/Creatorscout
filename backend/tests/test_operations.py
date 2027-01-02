@@ -349,6 +349,8 @@ def test_tracing_is_off_by_default_and_follows_the_standard_setting(monkeypatch)
 
 # --- Backups ---
 def tools() -> str | None:
+    if os.environ.get("PG_TOOLS"):
+        return os.environ["PG_TOOLS"]
     if shutil.which("pg_dump"):
         return ""
     if shutil.which("docker") and subprocess.run(["docker", "exec", "pocketproject-db-1", "pg_dump", "--version"], capture_output=True).returncode == 0:
