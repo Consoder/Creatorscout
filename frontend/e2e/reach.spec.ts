@@ -104,3 +104,21 @@ for (const [path, button] of [["/conversations", "Record reply"], ["/community",
     await expect(page.getByRole("button", { name: button }).first()).toBeInViewport({ ratio: 1 });
   });
 }
+
+test("only the page's own scripts run, and each visit gets a new word for them", async ({ page }) => {
+  const words: string[] = [], blocked: string[] = [];
+  page.on("console", (m) => { if (m.type() === "error") blocked.push(m.text()); });
+  for (const path of ["/", "/login", "/login"]) {
+    const csp = (await page.goto(path))!.headers()["content-security-policy"];
+    const scripts = csp.split("; ").find((x) => x.startsWith("script-src"))!;
+    expect(scripts).not.toContain("unsafe");
+    words.push(/'nonce-([^']+)'/.exec(scripts)![1]);
+  }
+  expect(new Set(words).size).toBe(3);
+  await expect(page.getByRole("button", { name: /Enter as|Sign in/ }).first()).toBeVisible(); // the page itself works
+  expect(blocked.filter((x) => /Content Security Policy/i.test(x))).toEqual([]);
+  // What an attacker would manage to slip in: a script tag and an event handler.
+  await page.evaluate(() => { document.body.insertAdjacentHTML("beforeend", '<img src="data:," onerror="window.hacked = 1">'); const s = document.createElement("div"); s.innerHTML = '<a id="bad" href="#" onclick="window.hacked = 1">x</a>'; document.body.append(s); document.getElementById("bad")!.click(); });
+  await expect.poll(() => blocked.some((x) => /Content Security Policy/i.test(x))).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { hacked?: number }).hacked)).toBeUndefined();
+});
