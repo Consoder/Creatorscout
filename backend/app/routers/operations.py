@@ -10,7 +10,7 @@ from ..normalise import COUNTRIES, GENRES, LANGUAGES
 from ..pipeline import STAGES
 from ..schemas import ScoringIn, TaskIn, TaskPatch
 from ..security import Admin, Manager, Member, Viewer, audit, person_limit
-from ..services import analytics, creators as csvc, jobs, post
+from ..services import analytics, creators as csvc, evaluation, jobs, post
 from ..services.notify import add_task
 from .common import get_or_404, row
 
@@ -36,6 +36,14 @@ def overview(campaign: int | None = None, user: User = Viewer, db: Session = Dep
                         for e, c in db.execute(select(PipelineEvent, Creator).join(Creator, Creator.id == PipelineEvent.creator_id).where(PipelineEvent.from_stage.is_not(None))
                                                .order_by(PipelineEvent.created_at.desc(), PipelineEvent.id.desc()).limit(14))]
     return data
+
+
+@router.get("/analytics/evaluation")
+def evaluate(user: User = Viewer, db: Session = Depends(get_db)):
+    """Did writers with a higher score really do better? Counted from real decisions and letters only."""
+    out = evaluation.evaluate(db)
+    db.commit()
+    return out
 
 
 @router.get("/analytics/details")

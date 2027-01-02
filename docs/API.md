@@ -102,6 +102,7 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | GET | `/meta` | viewer |  |
 | GET | `/home` | viewer | The four numbers on Home, counted in the database instead of sending every letter to be counted in the browser. |
 | GET | `/analytics/overview` | viewer |  |
+| GET | `/analytics/evaluation` | viewer | Did writers with a higher score really do better? Counted from real decisions and letters only. |
 | GET | `/analytics/details` | viewer |  |
 | GET | `/reports` | viewer |  |
 | POST | `/reports` | member |  |

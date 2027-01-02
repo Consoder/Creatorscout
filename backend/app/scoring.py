@@ -91,16 +91,30 @@ def _completeness(i):
     return 1 - len(missing) / len(checks), ("Missing " + ", ".join(missing)) if missing else "All key fields present"
 
 
+def _unknown(i) -> dict[str, float]:
+    """The share of each part that nobody could judge, because a fact is missing. Missing is not the same as bad."""
+    n, dated = len(i.work_years), sum(bool(y) for y in i.work_years)
+    return {
+        "genre": 0 if i.genres else 1,
+        "experience": 1 if not n else 0 if dated else 0.2,
+        "serial": 1 if not n else 0.3 if dated < min(n, 3) else 0,
+        "market": (0 if i.country else 0.5) + (0 if i.languages else 0.5),
+        "presence": (0 if i.website else 0.4) + (0 if i.wikipedia else 0.3) + (0 if i.socials else 0.3),
+        "completeness": 1 - _completeness(i)[0],
+    }
+
+
 FACTORS = {"genre": _genre, "experience": _experience, "serial": _serial, "market": _market,
            "presence": _presence, "completeness": _completeness}
 
 
 def score(i: ScoreInput, weights=None, thresholds=None) -> dict:
     w, t = weights or DEFAULT_WEIGHTS, thresholds or DEFAULT_THRESHOLDS
-    rows = []
+    rows, gaps = [], _unknown(i)
     for key, fn in FACTORS.items():
         ratio, why = fn(i)
-        rows.append({"factor": key, "label": LABELS[key], "points": round(min(ratio, 1) * w[key], 1), "max": w[key], "reason": why})
+        points = round(min(ratio, 1) * w[key], 1)
+        rows.append({"factor": key, "label": LABELS[key], "points": points, "max": w[key], "reason": why, "unknown": round(min(gaps[key] * w[key], w[key] - points), 1)})
     total = round(sum(r["points"] for r in rows), 1)
     if not (i.country and i.languages and i.genres):
         priority = "needs_verification"

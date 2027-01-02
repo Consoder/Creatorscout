@@ -15,7 +15,7 @@ from app.services import creators, jobs
 from .conftest import HASH, author
 from .test_scale import fill
 
-GETS = ["/home", "/creators", "/creators?q=aa", "/pipeline", "/analytics/overview", "/analytics/details", "/drafts", "/outreach/status", "/conversations", "/tasks", "/tasks?status=done", "/campaigns", "/duplicates",
+GETS = ["/home", "/creators", "/creators?q=aa", "/pipeline", "/analytics/overview", "/analytics/details", "/analytics/evaluation", "/drafts", "/outreach/status", "/conversations", "/tasks", "/tasks?status=done", "/campaigns", "/duplicates",
         "/notifications", "/jobs", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement", "/auth/sessions"]
 
 

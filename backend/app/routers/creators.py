@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, cast, func, select, union, union_all
+from sqlalchemy import String, cast, func, or_, select, union, union_all
 from sqlalchemy.orm import Session, aliased
 
+from ..confidence import judge
 from ..db import get_db
 from ..llm import tasks as ai
 from ..models import (AuditLog, Campaign, CampaignCreator, CommunityMembership, Conversation, Creator, CreatorScore, CreatorSource, CreatorWork, DuplicatePair, OutreachDraft,
-                      PipelineEvent, Task, User)
+                      PipelineEvent, Task, User, now)
 from ..normalise import COUNTRIES, LANGUAGES, name_key
 from ..pipeline import STAGES, allowed_manual, move
 from ..schemas import ContactIn, CreatorPatch, Ids, StageIn
@@ -70,7 +71,9 @@ def show(cid: int, user: User = Viewer, db: Session = Depends(get_db)):
              for m in db.scalars(select(Conversation).where(Conversation.creator_id == cid))]
     line += [{"at": a.created_at, "type": "change", "text": a.action, "detail": None, "actor": names.get(a.actor_id), "simulated": False}
              for a in db.scalars(select(AuditLog).where(AuditLog.entity == "creator", AuditLog.entity_id == cid, AuditLog.action != "creator.stage"))]
-    return {**data, "allowed_stages": allowed_manual(c), "sources": sources, "works": alls(CreatorWork, CreatorWork.year.desc().nulls_last(), CreatorWork.id),
+    works = alls(CreatorWork, CreatorWork.year.desc().nulls_last(), CreatorWork.id)
+    twins = db.scalar(select(func.count(DuplicatePair.id)).where(DuplicatePair.status == "open", or_(DuplicatePair.a_id == cid, DuplicatePair.b_id == cid)))
+    return {**data, "allowed_stages": allowed_manual(c), "sources": sources, "works": works, "confidence": judge(c, sources, works, twins, now()),
             "scores": alls(CreatorScore, CreatorScore.id.desc()), "drafts": alls(OutreachDraft, OutreachDraft.id.desc()), "memberships": alls(CommunityMembership, CommunityMembership.id),
             "tasks": [row(t) for t in db.scalars(select(Task).where(Task.creator_id == cid, Task.status == "open"))],
             "campaigns": [{"id": x.id, "name": x.name} for x in db.scalars(select(Campaign).join(CampaignCreator, CampaignCreator.campaign_id == Campaign.id).where(CampaignCreator.creator_id == cid))],
