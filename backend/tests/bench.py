@@ -32,7 +32,8 @@ def build(n: int):
         c.execute(text(f'DROP DATABASE IF EXISTS "{url.database}" WITH (FORCE)'))
         c.execute(text(f'CREATE DATABASE "{url.database}"'))
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True, capture_output=True)
-    from sqlalchemy import insert
+    from sqlalchemy import insert as sa_insert
+    from app import workspace
     from app import models as m
     from app.db import SessionLocal
     from app.models import now
@@ -43,6 +44,9 @@ def build(n: int):
     rnd, t0 = random.Random(7), now()
     word = lambda a, b: "".join(rnd.choice(SYL) for _ in range(rnd.randint(a, b)))  # noqa: E731
     with SessionLocal() as db:
+        org = workspace.first_team(db) or workspace.create(db, "Bench").id
+        db.info["org"] = org
+        insert = lambda model: sa_insert(model).values(organization_id=org)  # noqa: E731
         db.execute(insert(m.User), [dict(email=f"{r}@example.com", name=r.title(), role=r, password_hash=hash_password(os.urandom(9).hex())) for r in ("viewer", "member", "manager", "admin")])
         db.execute(insert(m.Campaign), [dict(name=f"Campaign {i}", countries=[PLACES[i % 5][0]], languages=[PLACES[i % 5][1]], genres=[GENRES[i % 10]], sources=["wikidata"], status="active") for i in range(8)])
         C, W, S, E, K, L, D, V, O, T = ([] for _ in range(10))
@@ -115,7 +119,7 @@ def run(out: str):
                 break
         assert r.status_code == 200, (path, r.text[:200])
         res[path] = {"ms": round(statistics.median(took)), "queries": q, "kb": round(len(r.content) / 1024)}
-    with SessionLocal() as db:  # nothing below is saved
+    with SessionLocal(info={"org": 1}) as db:  # nothing below is saved
         t, n = time.perf_counter(), 15
         for i in range(n):
             svc.ingest(db, AuthorRecord(name=f"Newcomer {SYL[i]}{SYL[i + 9]}ra Tamelo", source="wikidata", url="https://example.org", wikidata_id=f"Qnew{i}", country="FR"), None)

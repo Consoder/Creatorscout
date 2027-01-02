@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from ..db import EVERYONE
 from ..models import LLMCall, now
 
 T = TypeVar("T", bound=BaseModel)
@@ -40,7 +41,8 @@ def active() -> tuple[str, str] | None:
 
 
 def calls_today(db: Session) -> int:
-    return db.scalar(select(func.count(LLMCall.id)).where(LLMCall.created_at >= now() - timedelta(hours=24)))
+    """Every workspace together: they share one key and its daily allowance."""
+    return db.scalar(select(func.count(LLMCall.id)).where(LLMCall.created_at >= now() - timedelta(hours=24)), execution_options=EVERYONE)
 
 
 def _anthropic(model, system, user, schema, usage):

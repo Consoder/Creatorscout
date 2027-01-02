@@ -13,8 +13,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .db import SessionLocal, get_db
-from .models import AuditLog, RateHit, User
+from .db import EVERYONE, SessionLocal, enter, get_db
+from .models import AuditLog, Organization, RateHit, User, now
 
 COOKIE = "cs_session"
 ROLES = ["viewer", "member", "manager", "admin"]
@@ -45,14 +45,19 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
         uid = int(jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(401, "Your session has expired. Sign in again")
-    user = db.get(User, uid)
-    if not user or not user.active:
+    found = db.execute(select(User, Organization).join(Organization, Organization.id == User.organization_id).where(User.id == uid), execution_options=EVERYONE).first()
+    if not found or not found[0].active:
         raise HTTPException(401, "This account is not active")
+    user, org = found
+    enter(db, org.id)
+    if org.kind == "demo" and org.used_at < now() - timedelta(minutes=5):
+        org.used_at = now()  # copies nobody uses are deleted
+        db.commit()
     return user
 
 
 def not_demo(request: Request):
-    """Visitors share these accounts, so one of them must not be able to shut the others out."""
+    """The demo has no real people to add, and nobody can sign in to a copy later."""
     if jwt.decode(request.cookies.get(COOKIE, ""), get_settings().secret_key, algorithms=["HS256"]).get("demo"):
         raise HTTPException(403, "People can't be changed in the demo")
 

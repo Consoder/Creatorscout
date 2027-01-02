@@ -7,7 +7,7 @@ from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db import one_at_a_time
+from ..db import EVERYONE, one_at_a_time
 from ..llm import tasks as ai
 from ..models import Conversation, Creator, CreatorSource, CreatorWork, OutreachDraft, OutreachEvent, Suppression, now
 from ..normalise import COUNTRIES
@@ -81,11 +81,11 @@ def approve(db: Session, d: OutreachDraft, user_id: int):
 
 def sent_today(db: Session, on_the_way=False) -> int:
     """With `on_the_way`, letters being sent now count too. Both are counted in one statement, so a letter that
-    finishes in between can't slip past both counts."""
+    finishes in between can't slip past both counts. All workspaces count together, because they share one mailbox."""
     start = now().replace(hour=0, minute=0, second=0, microsecond=0)
     sent = select(func.count(OutreachEvent.id)).where(OutreachEvent.event == "sent", OutreachEvent.created_at >= start, OutreachEvent.channel == "email").scalar_subquery()
     going = select(func.count(OutreachDraft.id)).where(OutreachDraft.status == "sending").scalar_subquery()
-    return db.scalar(select(sent + going if on_the_way else sent))
+    return db.scalar(select(sent + going if on_the_way else sent), execution_options=EVERYONE)
 
 
 def _smtp(to: str, subject: str, body: str):

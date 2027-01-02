@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from ..config import get_settings
-from ..db import SessionLocal, one_at_a_time
+from ..db import EVERYONE, SessionLocal, enter, one_at_a_time
 from ..discovery import googlebooks, http, openlibrary, wikidata
 from ..discovery.base import Query
 from ..models import Campaign, CampaignCreator, Creator, Job, now
@@ -97,9 +97,11 @@ RUNNERS = {"discover": run_discovery, "enrich": run_enrich, "draft": run_draft, 
 def execute(job_id: int):
     with SessionLocal() as db:
         # Claiming the row makes redelivered messages harmless.
-        if not db.execute(update(Job).where(Job.id == job_id, Job.status == "queued").values(status="running")).rowcount:
+        org = db.scalar(update(Job).where(Job.id == job_id, Job.status == "queued").values(status="running").returning(Job.organization_id), execution_options=EVERYONE)
+        if org is None:
             return
         db.commit()
+        enter(db, org)
         job = db.get(Job, job_id)
         try:
             RUNNERS[job.kind](db, job)
@@ -116,7 +118,7 @@ def execute(job_id: int):
 
 def enqueue(db: Session, kind: str, *, campaign_id=None, **params) -> Job:
     """Returns the running job instead of starting a second identical one."""
-    one_at_a_time(db, f"job:{kind}:{campaign_id}")  # looking and then adding must be one step
+    one_at_a_time(db, f"job:{db.info['org']}:{kind}:{campaign_id}")  # looking and then adding must be one step
     q = select(Job).where(Job.kind == kind, Job.campaign_id == campaign_id, Job.status.in_(["queued", "running"]))
     if not (params.get("creator_ids") or params.get("creator_id")):
         old = db.scalar(q.limit(1))
@@ -166,5 +168,5 @@ def recover(db: Session):
     if mode in ("thread", "request"):
         # Other copies of the API may be busy in "request" mode, so only jobs too old to be alive are closed.
         old = Job.created_at < now() - timedelta(minutes=10) if mode == "request" else true()
-        db.execute(update(Job).where(Job.status.in_(["queued", "running"]), old).values(status="failed", error="The server restarted. Run it again", finished_at=now()))
+        db.execute(update(Job).where(Job.status.in_(["queued", "running"]), old).values(status="failed", error="The server restarted. Run it again", finished_at=now()), execution_options=EVERYONE)
         db.commit()

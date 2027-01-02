@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import func, select
 
-from app import models as m, security
+from app import models as m, security, workspace
 from app.config import get_settings
 from app.db import SessionLocal
 from app.services import jobs, outreach
@@ -13,10 +13,12 @@ from app.services import jobs, outreach
 
 def together(n, fn):
     gate = threading.Barrier(n)
+    with SessionLocal() as s:
+        org = workspace.first_team(s)
 
     def one(i):
         gate.wait()
-        with SessionLocal() as s:
+        with SessionLocal(info={"org": org}) as s:
             try:
                 out = fn(s, i)
                 s.commit()

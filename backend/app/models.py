@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from . import similar
-from .db import Base
+from .db import Base, Tenant
 from .normalise import website_key
 
 # Lets PostgreSQL search inside names and titles with an index.
@@ -24,17 +24,31 @@ class TS:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
 
 
-class User(TS, Base):
-    __tablename__ = "users"
+class Organization(TS, Base):
+    """A workspace. Everything below belongs to exactly one, and a signed-in person only ever sees their own (see db.py)."""
+    __tablename__ = "organizations"
     id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(String(255), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(10), default="team")  # team | demo: one visitor's private copy, deleted when unused
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+NO_LOGIN = "!"  # the password hash of a visitor's copy of a demo account: nobody can sign in with it
+
+
+class User(TS, Tenant, Base):
+    __tablename__ = "users"
+    # An email signs in to one account. The copies in demo workspaces can't sign in, so they may repeat it.
+    __table_args__ = (Index("uq_users_email", text("lower(email)"), unique=True, postgresql_where=text(f"password_hash <> '{NO_LOGIN}'")),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(120))
     role: Mapped[str] = mapped_column(String(20), default="member")  # admin | manager | member | viewer
     password_hash: Mapped[str] = mapped_column(String(255))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class Campaign(TS, Base):
+class Campaign(TS, Tenant, Base):
     __tablename__ = "campaigns"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -48,7 +62,7 @@ class Campaign(TS, Base):
     created_by: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
 
 
-class CampaignCreator(TS, Base):
+class CampaignCreator(TS, Tenant, Base):
     __tablename__ = "campaign_creators"
     __table_args__ = (UniqueConstraint("campaign_id", "creator_id"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -57,10 +71,11 @@ class CampaignCreator(TS, Base):
     source: Mapped[str] = mapped_column(String(30))
 
 
-class Creator(TS, Base):
+class Creator(TS, Tenant, Base):
     __tablename__ = "creators"
-    __table_args__ = (Index("ix_creators_name_parts", "name_parts", postgresql_using="gin"),
-                      Index("ix_creators_board", "stage", text("fit_score DESC NULLS LAST"), "id", postgresql_where=text("merged_into_id IS NULL")),
+    __table_args__ = (UniqueConstraint("organization_id", "wikidata_id"), UniqueConstraint("organization_id", "openlibrary_id"), UniqueConstraint("organization_id", "import_key"),
+                      Index("ix_creators_name_parts", "name_parts", postgresql_using="gin"),
+                      Index("ix_creators_board", "organization_id", "stage", text("fit_score DESC NULLS LAST"), "id", postgresql_where=text("merged_into_id IS NULL")),
                       Index("ix_creators_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
                       Index("ix_creators_name_key_trgm", "name_key", postgresql_using="gin", postgresql_ops={"name_key": "gin_trgm_ops"}))
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -79,9 +94,9 @@ class Creator(TS, Base):
     wikipedia_url: Mapped[str | None] = mapped_column(String(500))
     contact_email: Mapped[str | None] = mapped_column(String(255))
     socials: Mapped[dict] = mapped_column(JSON, default=dict)
-    wikidata_id: Mapped[str | None] = mapped_column(String(30), unique=True)
-    openlibrary_id: Mapped[str | None] = mapped_column(String(30), unique=True)
-    import_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    wikidata_id: Mapped[str | None] = mapped_column(String(30))
+    openlibrary_id: Mapped[str | None] = mapped_column(String(30))
+    import_key: Mapped[str | None] = mapped_column(String(64))
     first_source: Mapped[str] = mapped_column(String(30))
     stage: Mapped[str] = mapped_column(String(30), default="discovered", index=True)
     research_status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | enriched | failed
@@ -108,7 +123,7 @@ class Creator(TS, Base):
         return value
 
 
-class CreatorSource(TS, Base):
+class CreatorSource(TS, Tenant, Base):
     """One piece of evidence: this field had this value at this URL."""
     __tablename__ = "creator_sources"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -119,7 +134,7 @@ class CreatorSource(TS, Base):
     value: Mapped[str] = mapped_column(Text)
 
 
-class CreatorWork(TS, Base):
+class CreatorWork(TS, Tenant, Base):
     __tablename__ = "creator_works"
     __table_args__ = (UniqueConstraint("creator_id", "title_key"), Index("ix_creator_works_title_trgm", "title", postgresql_using="gin", postgresql_ops={"title": "gin_trgm_ops"}))
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -134,17 +149,18 @@ class CreatorWork(TS, Base):
     url: Mapped[str] = mapped_column(String(700))
 
 
-class ScoringConfig(TS, Base):
+class ScoringConfig(TS, Tenant, Base):
     __tablename__ = "scoring_configs"
+    __table_args__ = (UniqueConstraint("organization_id", "version"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    version: Mapped[str] = mapped_column(String(20), unique=True)
+    version: Mapped[str] = mapped_column(String(20))
     weights: Mapped[dict] = mapped_column(JSON)
     thresholds: Mapped[dict] = mapped_column(JSON)
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")
 
 
-class CreatorScore(TS, Base):
+class CreatorScore(TS, Tenant, Base):
     __tablename__ = "creator_scores"
     id: Mapped[int] = mapped_column(primary_key=True)
     creator_id: Mapped[int] = fk("creators.id")
@@ -155,7 +171,7 @@ class CreatorScore(TS, Base):
     breakdown: Mapped[list] = mapped_column(JSON)
 
 
-class PipelineEvent(TS, Base):
+class PipelineEvent(TS, Tenant, Base):
     """Append-only stage history. Every funnel number is computed from these rows."""
     __tablename__ = "pipeline_stages"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -167,7 +183,7 @@ class PipelineEvent(TS, Base):
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-class OutreachDraft(TS, Base):
+class OutreachDraft(TS, Tenant, Base):
     __tablename__ = "outreach_drafts"
     id: Mapped[int] = mapped_column(primary_key=True)
     creator_id: Mapped[int] = fk("creators.id")
@@ -188,7 +204,7 @@ class OutreachDraft(TS, Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class OutreachEvent(TS, Base):
+class OutreachEvent(TS, Tenant, Base):
     __tablename__ = "outreach_events"
     id: Mapped[int] = mapped_column(primary_key=True)
     creator_id: Mapped[int] = fk("creators.id")
@@ -199,7 +215,7 @@ class OutreachEvent(TS, Base):
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-class Conversation(TS, Base):
+class Conversation(TS, Tenant, Base):
     """One message in the thread with a creator."""
     __tablename__ = "conversations"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -217,17 +233,18 @@ class Conversation(TS, Base):
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-class Suppression(TS, Base):
+class Suppression(TS, Tenant, Base):
     """Opt-outs outlive the creator record, so a re-import cannot re-contact someone."""
     __tablename__ = "suppressions"
+    __table_args__ = (UniqueConstraint("organization_id", "key"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(String(300), unique=True)
+    key: Mapped[str] = mapped_column(String(300))
     reason: Mapped[str] = mapped_column(String(200))
 
 
-class CommunityMembership(TS, Base):
+class CommunityMembership(TS, Tenant, Base):
     __tablename__ = "community_memberships"
-    __table_args__ = (UniqueConstraint("platform", "handle"),)
+    __table_args__ = (UniqueConstraint("organization_id", "platform", "handle"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     creator_id: Mapped[int] = fk("creators.id")
     platform: Mapped[str] = mapped_column(String(20))
@@ -235,9 +252,9 @@ class CommunityMembership(TS, Base):
     community: Mapped[str | None] = mapped_column(String(200))
 
 
-class CommunityMessage(TS, Base):
+class CommunityMessage(TS, Tenant, Base):
     __tablename__ = "community_messages"
-    __table_args__ = (UniqueConstraint("platform", "external_id"),)
+    __table_args__ = (UniqueConstraint("organization_id", "platform", "external_id"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     platform: Mapped[str] = mapped_column(String(20))
     external_id: Mapped[str] = mapped_column(String(120))
@@ -257,7 +274,7 @@ class CommunityMessage(TS, Base):
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-class Task(TS, Base):
+class Task(TS, Tenant, Base):
     __tablename__ = "engagement_tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(30), index=True)  # research|verify|followup|meeting|reply|community|duplicate|general
@@ -271,7 +288,7 @@ class Task(TS, Base):
     auto: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class DuplicatePair(TS, Base):
+class DuplicatePair(TS, Tenant, Base):
     __tablename__ = "duplicate_pairs"
     __table_args__ = (UniqueConstraint("a_id", "b_id"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -282,7 +299,7 @@ class DuplicatePair(TS, Base):
     status: Mapped[str] = mapped_column(String(20), default="open")  # open | merged | distinct
 
 
-class Job(TS, Base):
+class Job(TS, Tenant, Base):
     __tablename__ = "jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(30))
@@ -296,19 +313,20 @@ class Job(TS, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class Notification(TS, Base):
+class Notification(TS, Tenant, Base):
     __tablename__ = "notifications"
+    __table_args__ = (UniqueConstraint("organization_id", "dedupe_key"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(300))
     link: Mapped[str | None] = mapped_column(String(300))
-    dedupe_key: Mapped[str | None] = mapped_column(String(120), unique=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(120))
     read: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
-class Report(TS, Base):
+class Report(TS, Tenant, Base):
     __tablename__ = "reports"
-    __table_args__ = (UniqueConstraint("period", "starts_on"),)
+    __table_args__ = (UniqueConstraint("organization_id", "period", "starts_on"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     period: Mapped[str] = mapped_column(String(10))  # daily | weekly
     starts_on: Mapped[str] = mapped_column(String(10))
@@ -317,7 +335,7 @@ class Report(TS, Base):
     generated_by: Mapped[str] = mapped_column(String(80))
 
 
-class LLMCall(TS, Base):
+class LLMCall(TS, Tenant, Base):
     __tablename__ = "llm_calls"
     id: Mapped[int] = mapped_column(primary_key=True)
     task: Mapped[str] = mapped_column(String(40))
@@ -332,7 +350,7 @@ class LLMCall(TS, Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
-class AuditLog(TS, Base):
+class AuditLog(TS, Tenant, Base):
     __tablename__ = "audit_logs"
     id: Mapped[int] = mapped_column(primary_key=True)
     actor_id: Mapped[int | None] = fk("users.id", nullable=True, ondelete="SET NULL")

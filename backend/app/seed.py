@@ -16,13 +16,14 @@ from pathlib import Path
 from sqlalchemy import func, select, update
 
 from .config import get_settings
-from .db import SessionLocal
+from .db import EVERYONE, SessionLocal, enter
 from .discovery.base import AuthorRecord, Fact, WorkRecord
 from .models import (Campaign, CommunityMembership, Conversation, Creator, Job, OutreachDraft, OutreachEvent, PipelineEvent, User, now)
 from .normalise import COUNTRIES, LANGUAGES, name_key
 from .pipeline import move
 from .security import hash_password
 from .services import analytics, community, creators, outreach
+from .workspace import create, first_team
 
 DATA = Path(__file__).parent.parent / "data" / "demo_authors.json"
 ENGLISH = {
@@ -80,8 +81,9 @@ def main(per_campaign: int | None = None):
     get_settings().llm_daily_limit = 0  # templates only
     password = os.environ.get("DEMO_PASSWORD") or secrets.token_urlsafe(12)
     with SessionLocal() as db:
-        if db.scalar(select(func.count(Creator.id))):
+        if db.scalar(select(func.count(Creator.id)), execution_options=EVERYONE):
             raise SystemExit("This database already has creators. Seed an empty one")
+        enter(db, first_team(db) or create(db, "CreatorScout demo").id)
         start = now()
         team = [("admin@example.com", "Asha Rao", "admin"), ("manager@example.com", "Leon Brandt", "manager"), ("member@example.com", "Inés Vidal", "member"), ("viewer@example.com", "Guest Viewer", "viewer")]
         for email, name, role in team:

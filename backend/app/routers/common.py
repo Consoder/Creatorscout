@@ -6,7 +6,7 @@ from ..models import Creator
 
 
 def row(obj, *skip) -> dict:
-    return {a.key: getattr(obj, a.key) for a in inspect(obj).mapper.column_attrs if a.key not in skip}
+    return {a.key: getattr(obj, a.key) for a in inspect(obj).mapper.column_attrs if a.key not in ("organization_id", *skip)}
 
 
 def get_or_404(db: Session, model, id_: int, label: str):

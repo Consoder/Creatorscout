@@ -5,7 +5,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db import get_db
+from .. import workspace
+from ..db import enter, get_db
 from ..models import CommunityMembership, CommunityMessage, Creator, User
 from ..schemas import MembershipIn, MessageIn, Messages, ResponseIn
 from ..security import Member, Viewer, audit
@@ -40,10 +41,11 @@ def import_messages(body: Messages, user: User = Member, db: Session = Depends(g
 
 @router.post("/ingest")
 def ingest(body: Messages, x_ingest_token: str = Header(default=""), db: Session = Depends(get_db)):
-    """For the Discord bot."""
+    """For the Discord bot. It belongs to the first team on this server."""
     want = get_settings().ingest_token
     if not want or not secrets.compare_digest(want.encode(), x_ingest_token.encode()):
         raise HTTPException(401, "Invalid ingest token")
+    enter(db, workspace.first_team(db))
     res = _ingest(db, body.messages)
     db.commit()
     return res

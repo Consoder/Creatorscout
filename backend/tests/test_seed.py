@@ -12,7 +12,7 @@ def test_only_fictional_authors_carry_outreach(db, monkeypatch, capsys):
     monkeypatch.setenv("DEMO_PASSWORD", "a-test-password")
     seed.main(per_campaign=15)
     assert "simulated messages" in capsys.readouterr().out
-    with SessionLocal() as s:
+    with SessionLocal(info=db.info) as s:
         fictional = set(s.scalars(select(m.Creator.id).where(m.Creator.first_source == "demo")))
         for table in (m.Conversation, m.OutreachEvent, m.CommunityMembership):
             rows = list(s.scalars(select(table)))

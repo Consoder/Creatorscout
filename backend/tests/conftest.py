@@ -1,6 +1,8 @@
 import os
 
-os.environ.update(DATABASE_URL=os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://creatorscout:creatorscout@127.0.0.1:5433/creatorscout_test"),
+# pytest -n 4 runs four groups of tests at once, each in its own database.
+_group = os.environ.get("PYTEST_XDIST_WORKER", "")
+os.environ.update(DATABASE_URL=os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://creatorscout:creatorscout@127.0.0.1:5433/creatorscout_test").replace("_test", f"{_group and '_' + _group}_test"),
                   TASK_MODE="manual", LLM_PROVIDER="none", LLM_MODEL="", EMAIL_MODE="simulated", INGEST_TOKEN="test-ingest", DEMO_EMAIL="", ENVIRONMENT="development")
 
 import pytest
@@ -8,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from app import models as m
+from app import models as m, workspace
 from app.config import get_settings
 from app.db import Base, SessionLocal, engine
 from app.discovery.base import AuthorRecord, WorkRecord
@@ -26,6 +28,7 @@ def schema():
     with admin.connect() as c:
         if not c.scalar(text("select 1 from pg_database where datname=:d"), {"d": url.database}):
             c.execute(text(f'create database "{url.database}"'))
+        c.execute(text(f'alter database "{url.database}" set synchronous_commit = off'))  # throwaway data: don't wait for the disk
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
 
@@ -37,7 +40,10 @@ def reset_limits():
 
 @pytest.fixture
 def db(schema):
+    """A session inside a fresh team workspace."""
     with SessionLocal() as s:
+        workspace.create(s, "Test team")
+        s.commit()
         yield s
     with engine.begin() as c:  # deletes are far quicker than truncating every table
         for t in reversed(Base.metadata.sorted_tables):

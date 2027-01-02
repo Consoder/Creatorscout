@@ -20,5 +20,11 @@ def run_job(job_id: int):
 def daily():
     from .db import SessionLocal
     from .services.jobs import enqueue
+    from .workspace import sweep, teams
     with SessionLocal() as db:
-        enqueue(db, "daily")
+        sweep(db)
+        db.commit()
+        everyone = teams(db)
+    for org in everyone:
+        with SessionLocal(info={"org": org}) as db:
+            enqueue(db, "daily")

@@ -85,9 +85,10 @@ def test_attacks_only_ever_get_a_written_answer():
     assert c.post("/api/ask", json={"question": ATTACKS[0]}).json()["answer"] == TOPICS["secret"]["en"]
 
 
-def test_nonsense_never_breaks_it():
-    rnd = random.Random(7)
-    for _ in range(300):
+@pytest.mark.parametrize("seed", [7, 8, 9])
+def test_nonsense_never_breaks_it(seed):
+    rnd = random.Random(seed)
+    for _ in range(100):
         q = "".join(rnd.choice(string.printable + "अकिखौ्😀é") for _ in range(rnd.randint(1, 300)))
         assert helper.ask(q)["answer"] in SAYINGS
 

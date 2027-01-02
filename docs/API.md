@@ -9,9 +9,10 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | | Address | Role | |
 |---|---|---|---|
 | GET | `/auth/demo` | anyone |  |
-| POST | `/auth/demo` | anyone |  |
+| POST | `/auth/demo` | anyone | Anyone who can change things gets a private copy of the demo, and keeps it while trying the other roles. |
 | POST | `/auth/login` | anyone |  |
 | POST | `/auth/logout` | anyone |  |
+| POST | `/auth/demo/reset` | viewer | Throws away the visitor's copy of the demo and starts a fresh one in the same role. |
 | GET | `/auth/me` | viewer |  |
 | GET | `/users` | viewer |  |
 | POST | `/users` | admin |  |
@@ -72,7 +73,7 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 |---|---|---|---|
 | GET | `/community/messages` | viewer |  |
 | POST | `/community/import` | member |  |
-| POST | `/community/ingest` | anyone | For the Discord bot. |
+| POST | `/community/ingest` | anyone | For the Discord bot. It belongs to the first team on this server. |
 | POST | `/community/messages/{mid}/respond` | member |  |
 | POST | `/community/messages/{mid}/resolve` | member |  |
 | POST | `/community/memberships` | member |  |
