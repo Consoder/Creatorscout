@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from threading import Thread
+from threading import Event, Thread
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -12,17 +12,19 @@ from .discovery.http import SourceError
 from .guard import Bulkhead, Guard, setup_logs
 from .pipeline import TransitionError
 from .routers import ask, auth, campaigns, community, creators, operations, outreach
-from .services.jobs import AfterResponse, recover
+from .services.jobs import AfterResponse, keep_sweeping
 from .services.outreach import OutreachError
 
 
 @asynccontextmanager
 async def lifespan(_):
     setup_logs()
-    with SessionLocal() as db:
-        recover(db)
+    stop = Event()
+    if get_settings().task_mode == "thread":
+        Thread(target=keep_sweeping, args=(stop,), daemon=True).start()
     Thread(target=helper.ranked, args=("warm up",), daemon=True).start()  # so the first visitor does not wait for it to load
     yield
+    stop.set()
 
 
 LIVE = get_settings().environment == "production"  # a public site does not publish the list of its endpoints

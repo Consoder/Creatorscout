@@ -101,6 +101,21 @@ def import_csv(cid: int, file: UploadFile, user: User = Member, db: Session = De
     return {"created": created, "matched": len(records) - created, "rejected": rejected}
 
 
+@router.get("/jobs")
+def job_list(status: str = "failed", user: User = Manager, db: Session = Depends(get_db)):
+    """The newest 100 jobs in one state. Failed ones used up their tries and wait for a person."""
+    return [row(j) for j in db.scalars(select(Job).where(Job.status == status).order_by(Job.id.desc()).limit(100))]
+
+
+@router.post("/jobs/{jid}/retry", status_code=202)
+def retry(jid: int, user: User = Member, db: Session = Depends(get_db)):
+    j = get_or_404(db, Job, jid, "Job")
+    if j.status != "failed":
+        raise HTTPException(409, "Only a failed job can be started again")
+    audit(db, user, "job.retry", "job", jid)
+    return row(jobs.restart(db, j))
+
+
 @router.get("/jobs/{jid}")
 def job(jid: int, user: User = Viewer, db: Session = Depends(get_db)):
     return row(get_or_404(db, Job, jid, "Job"))

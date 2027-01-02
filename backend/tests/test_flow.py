@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app import models as m
 from app.config import get_settings
@@ -22,6 +22,8 @@ CAMPAIGN = {"name": "French fiction", "countries": ["FR"], "languages": ["fr"], 
 
 def run_jobs(db):
     while (i := db.scalar(select(m.Job.id).where(m.Job.status == "queued").order_by(m.Job.id).limit(1))):
+        db.execute(update(m.Job).values(next_try_at=None))  # don't wait for the pause between tries
+        db.commit()
         jobs.execute(i)
         db.expire_all()
 

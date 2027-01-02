@@ -300,7 +300,9 @@ class DuplicatePair(TS, Tenant, Base):
 
 
 class Job(TS, Tenant, Base):
+    """Background work. Whoever runs it holds a lease that ends soon unless it keeps renewing it (see services/jobs.py)."""
     __tablename__ = "jobs"
+    __table_args__ = (Index("ix_jobs_due", "status", "next_try_at"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(30))
     campaign_id: Mapped[int | None] = fk("campaigns.id", nullable=True)
@@ -310,6 +312,10 @@ class Job(TS, Tenant, Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text)
+    worker_id: Mapped[str | None] = mapped_column(String(32))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

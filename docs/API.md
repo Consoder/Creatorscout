@@ -46,6 +46,8 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | POST | `/campaigns/{cid}/discover` | member |  |
 | POST | `/campaigns/{cid}/enrich` | member |  |
 | POST | `/campaigns/{cid}/import` | member |  |
+| GET | `/jobs` | manager | The newest 100 jobs in one state. Failed ones used up their tries and wait for a person. |
+| POST | `/jobs/{jid}/retry` | member |  |
 | GET | `/jobs/{jid}` | viewer |  |
 | GET | `/sources` | viewer |  |
 

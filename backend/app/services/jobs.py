@@ -1,10 +1,25 @@
-"""Background work. The same functions run in a thread or on a Celery worker."""
+"""Background work. The same functions run in a thread, on a Celery worker or straight after a response.
+
+A job is a row, and running it is a lease on that row:
+
+* Claiming is one statement, so a job delivered twice still has one owner.
+* The owner renews the lease every few seconds. If it dies, the lease ends and the next sweep gives the job to another.
+* Every save first checks that the lease is still ours, in the same transaction. A worker that froze, lost its job and
+  woke up again therefore can't overwrite what the new owner did.
+* A failure that may pass is tried again later, each time after a longer pause. After the last try the job stays as
+  `failed` with its reason, until a person starts it again.
+
+Times come from the database's clock, because the clocks of two servers never agree exactly.
+"""
 import logging
+import random
 import threading
+import time
+import uuid
 from contextvars import ContextVar
 from datetime import timedelta
 
-from sqlalchemy import select, true, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from starlette.concurrency import run_in_threadpool
@@ -19,6 +34,14 @@ from .notify import notify
 
 after_response: ContextVar[list[int] | None] = ContextVar("after_response", default=None)
 log = logging.getLogger("creatorscout.jobs")
+LEASE, BEAT = 60, 15  # seconds a lease lasts, and how often it is renewed
+TRIES = 3
+PAUSE = 20  # seconds before the second try; four times longer before each one after that
+SWEEP = 15  # seconds between looks for jobs that are due again or whose worker died
+LOST = timedelta(minutes=2)  # a waiting job this old was never picked up: its message or thread is gone
+PERMANENT = (ValueError, TypeError, LookupError, AttributeError)  # trying again would fail the same way
+CLOCK = func.clock_timestamp()
+DUE = or_(and_(Job.status == "queued", or_(Job.next_try_at.is_(None), Job.next_try_at <= CLOCK)), and_(Job.status == "running", Job.lease_until < CLOCK))
 SOURCES = {"wikidata": wikidata.discover, "openlibrary": openlibrary.discover, "googlebooks": googlebooks.discover}
 
 
@@ -42,7 +65,7 @@ def run_discovery(db: Session, job: Job):
         except http.SourceError as e:
             res["sources"][name] = {"error": str(e)}
         job.progress, job.result = n, {**res, "sources": dict(res["sources"])}
-        db.commit()
+        save(db, job)
     errors = [f"{k}: {v['error']}" for k, v in res["sources"].items() if "error" in v]
     if errors and len(errors) == len(chosen):
         raise http.SourceError("; ".join(errors))
@@ -61,7 +84,7 @@ def run_enrich(db: Session, job: Job):
             q = q.join(CampaignCreator, CampaignCreator.creator_id == Creator.id).where(CampaignCreator.campaign_id == job.campaign_id)
         ids = list(db.scalars(q))
     job.total, failed = len(ids), 0
-    db.commit()
+    save(db, job)
     for n, i in enumerate(ids, 1):
         try:
             creators.enrich(db, db.get(Creator, i), use_ai=bool(job.params.get("use_ai")))
@@ -72,7 +95,7 @@ def run_enrich(db: Session, job: Job):
             c.research_status, c.research_error = "failed", f"{type(e).__name__}: {str(e)[:300]}"
             failed += 1
         job.progress, job.result = n, {"enriched": n - failed, "failed": failed}
-        db.commit()
+        save(db, job)
 
 
 def run_draft(db: Session, job: Job):
@@ -94,26 +117,95 @@ def run_daily(db: Session, job: Job):
 RUNNERS = {"discover": run_discovery, "enrich": run_enrich, "draft": run_draft, "daily": run_daily}
 
 
+class LostLease(RuntimeError):
+    """Someone else owns this job now."""
+
+
+def hold(db: Session, job: Job):
+    """Renew the lease, or stop if the job is no longer ours. The row stays locked until the commit that follows."""
+    mine = update(Job).where(Job.id == job.id, Job.worker_id == db.info["worker"], Job.status == "running").values(lease_until=CLOCK + timedelta(seconds=LEASE))
+    if not db.execute(mine.execution_options(synchronize_session=False)).rowcount:
+        raise LostLease
+
+
+def save(db: Session, job: Job):
+    """Commit, but only while the job is still ours."""
+    hold(db, job)
+    db.commit()
+
+
+class Heartbeat:
+    """Renews the lease while slow work is going on."""
+
+    def __init__(self, job_id: int, worker: str):
+        self.job_id, self.worker, self.stop = job_id, worker, threading.Event()
+
+    def beat(self):
+        while not self.stop.wait(BEAT):
+            try:
+                with SessionLocal() as db:
+                    mine = update(Job).where(Job.id == self.job_id, Job.worker_id == self.worker, Job.status == "running").values(lease_until=CLOCK + timedelta(seconds=LEASE))
+                    kept = db.execute(mine, execution_options={**EVERYONE, "synchronize_session": False}).rowcount
+                    db.commit()
+                if not kept:
+                    return
+            except Exception:  # the database may be back in time for the next beat
+                log.exception("Could not renew the lease of job %s", self.job_id)
+
+    def __enter__(self):
+        threading.Thread(target=self.beat, daemon=True).start()
+
+    def __exit__(self, *_):
+        self.stop.set()
+
+
+def claim(db: Session, job_id: int, worker: str) -> int | None:
+    """Take the job if it is due and nobody has it. Returns its workspace."""
+    free = select(Job.id).where(Job.id == job_id, DUE, Job.attempts < TRIES).with_for_update(skip_locked=True).scalar_subquery()
+    org = db.scalar(update(Job).where(Job.id == free).values(status="running", worker_id=worker, lease_until=CLOCK + timedelta(seconds=LEASE), attempts=Job.attempts + 1, next_try_at=None,
+                                                             progress=0, total=0, result={}, error=None).returning(Job.organization_id), execution_options={**EVERYONE, "synchronize_session": False})
+    db.commit()
+    return org
+
+
 def execute(job_id: int):
+    worker = uuid.uuid4().hex
     with SessionLocal() as db:
-        # Claiming the row makes redelivered messages harmless.
-        org = db.scalar(update(Job).where(Job.id == job_id, Job.status == "queued").values(status="running").returning(Job.organization_id), execution_options=EVERYONE)
+        org = claim(db, job_id, worker)
         if org is None:
             return
-        db.commit()
         enter(db, org)
+        db.info["worker"] = worker
         job = db.get(Job, job_id)
-        try:
-            RUNNERS[job.kind](db, job)
-            job.status = "done"
-        except Exception as e:
-            log.exception("Job %s failed", job_id)
-            db.rollback()
-            job = db.get(Job, job_id)
-            job.status, job.error = "failed", str(e)[:1000] if isinstance(e, http.SourceError) else f"{type(e).__name__}: {str(e)[:500]}"
-            notify(db, "job_failed", f"{job.kind.title()} job failed: {job.error}"[:300], f"/campaigns/{job.campaign_id}" if job.campaign_id else None)
-        job.finished_at = now()
-        db.commit()
+        with Heartbeat(job_id, worker):
+            try:
+                try:
+                    RUNNERS[job.kind](db, job)
+                    hold(db, job)
+                    job.status, job.finished_at = "done", now()
+                    db.commit()
+                except LostLease:
+                    raise
+                except Exception as e:
+                    log.exception("Job %s failed", job_id)
+                    db.rollback()
+                    job = db.get(Job, job_id)
+                    hold(db, job)
+                    _failed(db, job, str(e)[:1000] if isinstance(e, http.SourceError) else f"{type(e).__name__}: {str(e)[:500]}", again=not isinstance(e, PERMANENT))
+                    db.commit()
+            except LostLease:
+                db.rollback()
+                log.warning("Job %s was taken over, so this run was thrown away", job_id)
+
+
+def _failed(db: Session, job: Job, why: str, again: bool):
+    job.error = why
+    if again and job.attempts < TRIES:
+        pause = PAUSE * 4 ** (job.attempts - 1) * random.uniform(0.75, 1.25)  # spread out, so many failures don't all come back at once
+        job.status, job.next_try_at = "queued", now() + timedelta(seconds=pause)
+        return
+    job.status, job.finished_at = "failed", now()
+    notify(db, "job_failed", f"{job.kind.title()} job failed: {why}"[:300], f"/campaigns/{job.campaign_id}" if job.campaign_id else None)
 
 
 def enqueue(db: Session, kind: str, *, campaign_id=None, **params) -> Job:
@@ -123,31 +215,74 @@ def enqueue(db: Session, kind: str, *, campaign_id=None, **params) -> Job:
     if not (params.get("creator_ids") or params.get("creator_id")):
         old = db.scalar(q.limit(1))
         if old:
+            waiting = old.next_try_at is not None
+            old.next_try_at = None  # someone asked for it now, so it doesn't wait for its next try
             db.commit()  # leave the line
+            if waiting:
+                start(old.id)
             return old
     job = Job(kind=kind, campaign_id=campaign_id, params=params)
     db.add(job)
     db.commit()
-    mode = get_settings().task_mode
-    if mode == "celery":
-        from ..worker import run_job
-        run_job.delay(job.id)
-    elif mode == "thread":
-        threading.Thread(target=execute, args=(job.id,), daemon=True).start()
-    elif mode == "request":
-        later = after_response.get()
-        if later is None:
-            execute(job.id)
-        else:
-            later.append(job.id)
+    start(job.id)
     return job
 
 
+def start(job_id: int):
+    mode = get_settings().task_mode
+    if mode == "celery":
+        from ..worker import run_job
+        run_job.delay(job_id)
+    elif mode == "thread":
+        threading.Thread(target=execute, args=(job_id,), daemon=True).start()
+    elif mode == "request":
+        later = after_response.get()
+        if later is None:
+            execute(job_id)
+        else:
+            later.append(job_id)
+
+
+def restart(db: Session, job: Job) -> Job:
+    """A person gives a failed job a new set of tries."""
+    if db.execute(update(Job).where(Job.id == job.id, Job.status == "failed").values(status="queued", attempts=0, next_try_at=None, finished_at=None, error=None)).rowcount:
+        db.commit()
+        start(job.id)
+    db.refresh(job)
+    return job
+
+
+def sweep(most: int = 5) -> list[int]:
+    """Starts jobs whose next try is due or whose worker died, and closes those that used up their tries."""
+    with SessionLocal() as db:
+        dead = select(Job).where(Job.status == "running", Job.lease_until < CLOCK, Job.attempts >= TRIES).with_for_update(skip_locked=True).limit(most)
+        for job in db.scalars(dead, execution_options=EVERYONE).all():
+            enter(db, job.organization_id)
+            _failed(db, job, f"The server stopped in the middle of this, {job.attempts} times", again=False)
+            db.flush()
+        db.commit()
+        ready = or_(Job.next_try_at <= CLOCK, and_(Job.next_try_at.is_(None), Job.created_at < CLOCK - LOST), Job.status == "running")
+        ids = list(db.scalars(select(Job.id).where(DUE, ready, Job.attempts < TRIES).order_by(Job.id).limit(most), execution_options=EVERYONE))
+    for i in ids:
+        start(i)
+    return ids
+
+
+def keep_sweeping(stop: threading.Event):
+    while not stop.wait(SWEEP):
+        try:
+            sweep()
+        except Exception:
+            log.exception("The sweep failed")
+
+
 class AfterResponse:
-    """Runs the jobs a request queued once its answer has been sent, and the jobs those jobs queue."""
+    """Runs the jobs a request queued once its answer has been sent, and the jobs those jobs queue.
+
+    In "request" mode nothing runs between requests, so now and then a request also brings back jobs that are due."""
 
     def __init__(self, app):
-        self.app = app
+        self.app, self.swept = app, time.monotonic()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -156,17 +291,10 @@ class AfterResponse:
         mark = after_response.set(later)
         try:
             await self.app(scope, receive, send)
+            if get_settings().task_mode == "request" and time.monotonic() - self.swept > SWEEP:
+                self.swept = time.monotonic()
+                await run_in_threadpool(sweep)
             while later:
                 await run_in_threadpool(execute, later.pop(0))
         finally:
             after_response.reset(mark)
-
-
-def recover(db: Session):
-    """Thread jobs die with the API process, so mark leftovers instead of leaving them 'running' forever."""
-    mode = get_settings().task_mode
-    if mode in ("thread", "request"):
-        # Other copies of the API may be busy in "request" mode, so only jobs too old to be alive are closed.
-        old = Job.created_at < now() - timedelta(minutes=10) if mode == "request" else true()
-        db.execute(update(Job).where(Job.status.in_(["queued", "running"]), old).values(status="failed", error="The server restarted. Run it again", finished_at=now()), execution_options=EVERYONE)
-        db.commit()

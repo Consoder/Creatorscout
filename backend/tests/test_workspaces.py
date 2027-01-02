@@ -16,7 +16,7 @@ from .conftest import HASH, author
 from .test_scale import fill
 
 GETS = ["/home", "/creators", "/creators?q=aa", "/pipeline", "/analytics/overview", "/analytics/details", "/drafts", "/outreach/status", "/conversations", "/tasks", "/tasks?status=done", "/campaigns", "/duplicates",
-        "/notifications", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement"]
+        "/notifications", "/jobs", "/audit", "/reports", "/scoring", "/users", "/community/messages", "/community/engagement"]
 
 
 def other_team(name="Rivals", role="admin"):

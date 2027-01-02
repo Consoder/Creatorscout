@@ -24,13 +24,18 @@ def test_a_job_and_the_jobs_it_starts_finish_with_the_request(db, login, monkeyp
     assert set(db.scalars(m.Job.__table__.select().with_only_columns(m.Job.status))) == {"done"}
 
 
-def test_only_dead_jobs_are_closed_when_copies_share_a_database(db, monkeypatch):
+def test_a_request_brings_back_a_job_whose_worker_died(db, login, monkeypatch):
     monkeypatch.setattr(get_settings(), "task_mode", "request")
-    db.add_all([m.Job(kind="daily", status="running"), m.Job(kind="enrich", status="running", created_at=now() - timedelta(hours=1))])
+    monkeypatch.setattr(jobs, "SWEEP", -1)
+    ran = []
+    monkeypatch.setitem(jobs.RUNNERS, "daily", lambda s, job: ran.append(job.id))
+    alive = m.Job(kind="daily", status="running", attempts=1, worker_id="a", lease_until=now() + timedelta(seconds=40), created_at=now() - timedelta(hours=1))
+    dead = m.Job(kind="daily", status="running", attempts=1, worker_id="b", lease_until=now() - timedelta(seconds=1))
+    db.add_all([alive, dead])
     db.commit()
-    jobs.recover(db)
+    login("viewer").get("/api/home")
     db.expire_all()
-    assert {j.kind: j.status for j in db.query(m.Job)} == {"daily": "running", "enrich": "failed"}
+    assert ran == [dead.id] and (alive.status, dead.status) == ("running", "done")
 
 
 def test_hosted_database_addresses_work():
