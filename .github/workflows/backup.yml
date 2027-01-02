@@ -14,10 +14,10 @@ jobs:
     env:
       URL: ${{ secrets.BACKUP_DATABASE_URL }}
       BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
-      PG_TOOLS: docker run --rm -i --network host -e PGPASSWORD -e PGSSLMODE postgres:17-alpine
+      PG_TOOLS: docker run --rm -i --network host -e PGPASSWORD -e PGSSLMODE postgres:18-alpine
     services:
       db:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env: {POSTGRES_USER: drill, POSTGRES_PASSWORD: drill, POSTGRES_DB: drill}
         ports: ["5433:5432"]
         options: --health-cmd "pg_isready -U drill" --health-interval 3s --health-retries 20

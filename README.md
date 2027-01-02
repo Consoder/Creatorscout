@@ -140,7 +140,7 @@ Every setting is explained in [backend/.env.example](backend/.env.example). Noth
 
 ```bash
 cd backend  && pytest                # 290 tests, on databases of their own
-cd frontend && npm test              # 20 unit tests
+cd frontend && npm test              # 23 unit tests
 cd frontend && npm run e2e           # 77 browser tests, with accessibility checks
 ```
 

@@ -11,8 +11,6 @@ const config: NextConfig = {
   rewrites: async () => [{ source: "/api/:path*", destination: `${api}/api/:path*` }],
   // Free language models can take a minute to answer.
   experimental: { proxyTimeout: 200_000 },
-  // Covers go through our own server: smaller, as WebP, and Open Library never sees the visitor.
-  images: { remotePatterns: [{ protocol: "https", hostname: "covers.openlibrary.org", pathname: "/b/id/**" }], formats: ["image/webp"], minimumCacheTTL: 30 * 86400 },
   poweredByHeader: false,
   headers: async () => [{ source: "/(.*)", headers: [
     { key: "X-Frame-Options", value: "DENY" }, { key: "X-Content-Type-Options", value: "nosniff" }, { key: "Referrer-Policy", value: "same-origin" },
