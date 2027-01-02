@@ -29,7 +29,7 @@ The demo's shared accounts can't change people, so one visitor can't lock out an
 | Leaks through errors | Visitors get a short id. Details stay in the log |
 | Leaks through logs | No queries, bodies, cookies or addresses are logged |
 | Text that tries to command the model | Outside text is passed as data, answers must fit a schema, and a person approves every letter |
-| The bot giving away secrets | It can only pick written answers and has no access to settings or data |
+| The bot giving away secrets | It picks written answers, or counts a few fixed things in the asker's own workspace. Questions are never run, stored or repeated. Signed-out visitors get no numbers |
 | A weak secret | Production refuses to start with the development secret or one under 32 characters |
 
 API docs are switched off in production.

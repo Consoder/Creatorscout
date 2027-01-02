@@ -56,7 +56,7 @@ The screen only *shows* the difference. The server *enforces* it on every reques
 | Data | PostgreSQL 16+, SQLAlchemy 2, Alembic | Constraints and atomic updates do the work that application locks would otherwise do |
 | Jobs | One job runner with three modes: thread, Celery + Redis, or after the response | The same code runs on a laptop, on servers and on serverless |
 | Language models | OpenRouter **free models only**, or Anthropic, or none | Optional. Templates and rules take over, so the product works without any model |
-| Helper bot | multilingual-e5-small (ONNX) and a small classifier, on our own server | Understands English and Hinglish, costs nothing, and can only say answers a person wrote |
+| Helper bot | multilingual-e5-small (ONNX) and a small classifier, on our own server | Understands English and Hinglish, costs nothing, and can only say answers a person wrote, or count what is on the screen |
 | Tests | pytest, Vitest, Playwright, axe | Rules, whole flows and accessibility |
 | Hosting | Vercel (two services behind one address), Neon PostgreSQL | One address, so the sign-in cookie stays first-party |
 
@@ -87,7 +87,7 @@ The full story is in [docs/HLD.md](docs/HLD.md).
 - **A person approves every letter.** `sent` can only follow `approved`, and only a manager can approve. The database claims a letter before it goes out, so two clicks can't send it twice. ([outreach.py](backend/app/services/outreach.py))
 - **"Stop writing to me" is permanent.** Opt-outs live in their own table and survive deletion and re-import.
 - **The stage can't be faked.** One module changes a writer's stage, every change is a stored event, and *contacted* or *replied* can't be set by hand. ([pipeline.py](backend/app/pipeline.py))
-- **The bot can't leak.** It reads no database, settings or code. It picks one of 106 written answers and can say nothing else. ([helper.py](backend/app/helper.py))
+- **The bot can't leak.** It says only answers that a person wrote, or a number it counted. To count, it turns a question into choices from fixed lists. It has no code for passwords, settings, addresses or the text of letters, and it reads only the workspace of the person who is signed in. ([helper.py](backend/app/helper.py), [counts.py](backend/app/counts.py))
 
 ## Speed, measured
 
@@ -156,6 +156,7 @@ backend/app
   pipeline.py     the only code that may change a writer's stage
   scoring.py      the score
   helper.py       the bot, with its answers in help.txt
+  counts.py       the bot's live numbers
 frontend
   app/            one folder for each screen
   components/     shared parts, such as the tour (guide.tsx) and the bot (ask.tsx)

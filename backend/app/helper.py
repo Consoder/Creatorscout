@@ -1,6 +1,6 @@
 """The helper anyone can ask about the project.
 
-It picks one of the answers written in help.txt and can say nothing else. It reads no database, no settings and no
+It picks one of the answers written in help.txt and can say nothing else. (Live numbers are in counts.py.) It reads no database, no settings and no
 code, and never repeats what it was asked, so there is nothing inside it that a clever question could bring out.
 
 Three things vote on which answer fits: the words (this file), the nearest known questions, and a small classifier. The

@@ -12,10 +12,11 @@ import { Text } from "@astryxdesign/core/Text";
 import { Languages } from "lucide-react";
 import { useState } from "react";
 import { PRIORITY, safeUrl, STAGE } from "@/lib/format";
+import { About } from "./about";
 import type { Brief, Factor } from "@/lib/types";
 
 export function Page({ title, lead, actions, children }: { title: string; lead?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
-  return <VStack gap={5}><HStack gap={4} justify="between" align="start" wrap="wrap"><VStack gap={1} maxWidth="96ch"><Heading level={1}>{title}</Heading>{lead && <Text color="secondary" as="div">{lead}</Text>}</VStack>{actions && <HStack gap={2} align="end" wrap="wrap">{actions}</HStack>}</HStack>{children}</VStack>;
+  return <VStack gap={5}><HStack gap={4} justify="between" align="start" wrap="wrap"><VStack gap={1} maxWidth="96ch"><HStack gap={2} align="center"><Heading level={1}>{title}</Heading><About title={title} /></HStack>{lead && <Text color="secondary" as="div">{lead}</Text>}</VStack>{actions && <HStack gap={2} align="end" wrap="wrap">{actions}</HStack>}</HStack>{children}</VStack>;
 }
 export function Panel({ title, side, children }: { title?: string; side?: React.ReactNode; children: React.ReactNode }) {
   return <Card><VStack gap={3}>{(title || side) && <HStack justify="between" align="center" gap={3} wrap="wrap">{title ? <Heading level={2}>{title}</Heading> : <span />}{side && <Text type="supporting" as="div">{side}</Text>}</HStack>}{children}</VStack></Card>;

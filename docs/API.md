@@ -58,7 +58,7 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | POST | `/campaigns/{cid}/discover` | member |  |
 | POST | `/campaigns/{cid}/enrich` | member |  |
 | POST | `/campaigns/{cid}/import` | member |  |
-| GET | `/jobs` | manager | The newest 100 jobs in one state. Failed ones used up their tries and wait for a person. |
+| GET | `/jobs` | manager | The newest jobs in one state. Failed ones used up their tries and wait for a person. |
 | POST | `/jobs/{jid}/retry` | member |  |
 | GET | `/jobs/{jid}` | viewer |  |
 | GET | `/sources` | viewer |  |
@@ -116,9 +116,11 @@ Every address starts with `/api`. Made from the code by `python -m tests.routes`
 | PUT | `/scoring` | admin | Saves a new version and rescores. Old scores keep the version they were made with. |
 | GET | `/integrations` | viewer |  |
 | GET | `/audit` | manager |  |
+| GET | `/status` | manager | Is anything stuck? Background jobs and letters of this workspace, by state. |
+| GET | `/speed` | admin | How fast the whole site answered in the last day: the middle, the slowest 5% and the slowest 1%. |
 
 ## Helper
 
 | | Address | Role | |
 |---|---|---|---|
-| POST | `/ask` | anyone | Open to everyone. Nothing about the question is stored. |
+| POST | `/ask` | anyone | Open to everyone. Someone who is signed in also gets live numbers, from their own workspace only. Nothing about |
